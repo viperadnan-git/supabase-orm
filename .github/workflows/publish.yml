@@ -17,8 +17,12 @@ env:
   PACKAGE_NAME: supabase-orm
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   publish:
     name: Build and publish
+    needs: ci
     runs-on: ubuntu-latest
 
     # Requires a "pypi" environment with trusted-publishing configured.
@@ -33,24 +37,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0   # hatch-vcs needs full history to resolve the tag
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
-
-      - name: Install dependencies
-        run: uv sync --dev
-
-      - name: Lint
-        run: |
-          uv run ruff check .
-          uv run ty check
-          uv run python scripts/gen_sync.py --check
-
-      - name: Run mock tests
-        run: uv run pytest
+        uses: astral-sh/setup-uv@v10.4.2
 
       - name: Build distribution
         run: uv build
