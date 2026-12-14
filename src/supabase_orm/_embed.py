@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from types import UnionType
-from typing import Any, Literal, Union, get_args, get_origin
+from typing import Any, Literal, TypeGuard, Union, get_args, get_origin
 
+from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
 
@@ -45,12 +46,12 @@ class Relation:
     filter: dict[str, Any] | None = None
 
 
-def _is_supabase_model(tp: Any) -> bool:
+def _is_supabase_model(tp: Any) -> TypeGuard[type[BaseModel]]:
     # Duck-typed marker rather than ``issubclass`` so the shared embed
     # module doesn't reach into one specific impl tree — the async and
     # sync ``SupabaseModel`` classes both set ``__supabase_model__`` on
     # the base via ``_base.py``.
-    return isinstance(tp, type) and getattr(tp, "__supabase_model__", False)
+    return isinstance(tp, type) and bool(getattr(tp, "__supabase_model__", False))
 
 
 def _unwrap_optional(tp: Any) -> Any:
@@ -63,7 +64,9 @@ def _unwrap_optional(tp: Any) -> Any:
     return tp
 
 
-def _resolve_field(field_info: FieldInfo) -> tuple[type | None, bool, Relation]:
+def _resolve_field(
+    field_info: FieldInfo,
+) -> tuple[type[BaseModel] | None, bool, Relation]:
     """Inspect a Pydantic FieldInfo. Returns (model_cls, is_list, relation_meta).
 
     ``model_cls`` is None when the field is a scalar column. Pydantic v2
@@ -90,7 +93,9 @@ def _resolve_field(field_info: FieldInfo) -> tuple[type | None, bool, Relation]:
     return None, False, relation
 
 
-def build_select(model_cls: type, _seen: frozenset[type] = frozenset()) -> str:
+def build_select(
+    model_cls: type[BaseModel], _seen: frozenset[type] = frozenset()
+) -> str:
     """Build the PostgREST ``select`` string for ``model_cls``.
 
     Recurses into related SupabaseModel fields. Cycles raise.
@@ -130,10 +135,10 @@ def build_select(model_cls: type, _seen: frozenset[type] = frozenset()) -> str:
 
 
 def collect_relations(
-    model_cls: type,
-) -> dict[str, tuple[type, bool, Relation]]:
+    model_cls: type[BaseModel],
+) -> dict[str, tuple[type[BaseModel], bool, Relation]]:
     """Map of {python_field_name: (related_cls, is_list, relation_meta)}."""
-    out: dict[str, tuple[type, bool, Relation]] = {}
+    out: dict[str, tuple[type[BaseModel], bool, Relation]] = {}
     for name, fi in model_cls.model_fields.items():
         related_cls, is_list, relation = _resolve_field(fi)
         if related_cls is not None:

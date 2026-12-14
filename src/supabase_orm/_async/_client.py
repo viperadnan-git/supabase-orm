@@ -31,9 +31,9 @@ overlapping requests because the postgrest sub-client is shared.
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from typing import AsyncIterator
 
 from supabase import AsyncClient, AsyncClientOptions, acreate_client
 
@@ -112,7 +112,7 @@ async def shutdown() -> None:
 
 
 @asynccontextmanager
-async def use_client(client: AsyncClient) -> AsyncIterator[AsyncClient]:
+async def use_client(client: AsyncClient) -> AsyncGenerator[AsyncClient]:
     """Bind ``client`` for the duration of the ``async with`` block only.
 
     Per-task isolated — concurrent requests don't see each other's
@@ -128,7 +128,7 @@ async def use_client(client: AsyncClient) -> AsyncIterator[AsyncClient]:
 @asynccontextmanager
 async def lifespan(
     url: str, key: str, options: AsyncClientOptions | None = None
-) -> AsyncIterator[AsyncClient]:
+) -> AsyncGenerator[AsyncClient]:
     """Context manager that owns one ``AsyncClient`` for its lifetime.
 
     Builds the client, hands ownership to the orm via :func:`init`,

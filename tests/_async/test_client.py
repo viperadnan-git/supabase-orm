@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
+from supabase import AsyncClient
 
 from supabase_orm._async import (
     SupabaseORMUsageError,
@@ -24,14 +27,14 @@ def test_get_client_without_init_raises():
 def test_set_and_get_roundtrip():
     sentinel = object()
     try:
-        set_client(sentinel)  # type: ignore[arg-type]
+        set_client(cast(AsyncClient, sentinel))
         assert get_client() is sentinel
     finally:
         set_client(None)
 
 
 def test_set_none_clears():
-    set_client(object())  # type: ignore[arg-type]
+    set_client(cast(AsyncClient, object()))
     set_client(None)
     with pytest.raises(SupabaseORMUsageError):
         get_client()
@@ -62,7 +65,7 @@ class _FakeOwnedClient:
 async def test_init_binds_and_returns_client():
     client = _FakeOwnedClient()
     try:
-        returned = init(client)  # type: ignore[arg-type]
+        returned = init(cast(AsyncClient, client))
         assert returned is client
         assert get_client() is client
     finally:
@@ -71,7 +74,7 @@ async def test_init_binds_and_returns_client():
 
 async def test_shutdown_closes_init_owned_client():
     client = _FakeOwnedClient()
-    init(client)  # type: ignore[arg-type]
+    init(cast(AsyncClient, client))
     await shutdown()
     for sub in (client.postgrest, client.auth, client.storage, client.functions):
         assert sub.closed is True
@@ -83,7 +86,7 @@ async def test_shutdown_does_not_close_set_client_owned():
     """set_client() doesn't transfer ownership — shutdown() unbinds but
     must NOT close the user's client."""
     client = _FakeOwnedClient()
-    set_client(client)  # type: ignore[arg-type]
+    set_client(cast(AsyncClient, client))
     try:
         await shutdown()
         for sub in (client.postgrest, client.auth, client.storage, client.functions):
@@ -106,10 +109,10 @@ async def test_shutdown_idempotent_and_safe_with_no_client():
 async def test_use_client_scopes_to_block():
     outer = object()
     inner = object()
-    set_client(outer)  # type: ignore[arg-type]
+    set_client(cast(AsyncClient, outer))
     try:
         assert get_client() is outer
-        async with use_client(inner):  # type: ignore[arg-type]
+        async with use_client(cast(AsyncClient, inner)):
             assert get_client() is inner
         assert get_client() is outer
     finally:
@@ -118,10 +121,10 @@ async def test_use_client_scopes_to_block():
 
 async def test_use_client_restores_even_on_exception():
     outer = object()
-    set_client(outer)  # type: ignore[arg-type]
+    set_client(cast(AsyncClient, outer))
     try:
         with pytest.raises(RuntimeError):
-            async with use_client(object()):  # type: ignore[arg-type]
+            async with use_client(cast(AsyncClient, object())):
                 raise RuntimeError("boom")
         assert get_client() is outer
     finally:
@@ -158,12 +161,12 @@ async def test_querybuilder_resolves_client_at_terminal_not_at_chain_start():
     client_b = FakeClient()
     client_b.queue(FakeResponse(data=[{"id": 1, "name": "B-pet"}]))
 
-    set_client(client_a)  # type: ignore[arg-type]
+    set_client(cast(AsyncClient, client_a))
     try:
         # Build chain under client A.
         qb = Pet.query.eq("name", "x")
         # Swap client mid-flight (the FastAPI middleware pattern).
-        async with use_client(client_b):  # type: ignore[arg-type]
+        async with use_client(cast(AsyncClient, client_b)):
             rows = await qb.all()
         # Request hit B (we queued B's response and got it back); A was
         # never touched.
@@ -185,14 +188,14 @@ import asyncio
 async def test_use_client_isolates_concurrent_tasks():
     """Each task gets its own ContextVar copy — JWTs cannot leak across
     concurrent requests."""
-    set_client(object())  # type: ignore[arg-type]
+    set_client(cast(AsyncClient, object()))
 
-    async def task(label: str) -> str:
+    async def task(label: str) -> object:
         marker = f"client-{label}"
-        async with use_client(marker):  # type: ignore[arg-type]
+        async with use_client(cast(AsyncClient, marker)):
             # Yield control so the other task gets to run between set & read.
             await asyncio.sleep(0)
-            return get_client()  # type: ignore[return-value]
+            return get_client()
 
     try:
         results = await asyncio.gather(task("a"), task("b"), task("c"))
@@ -216,7 +219,7 @@ async def test_set_client_visible_across_independent_tasks():
     sentinel = object()
 
     async def setter() -> None:
-        set_client(sentinel)  # type: ignore[arg-type]
+        set_client(cast(AsyncClient, sentinel))
 
     async def reader():
         return get_client()
@@ -234,13 +237,13 @@ async def test_use_client_override_still_isolated_per_task():
     must STILL be ContextVar-isolated — otherwise concurrent requests
     overwrite each other's RLS-scoped client."""
     default = object()
-    set_client(default)  # type: ignore[arg-type]
+    set_client(cast(AsyncClient, default))
 
     async def request(label: str) -> tuple[object, object]:
         per_request = f"client-{label}"
-        async with use_client(per_request):  # type: ignore[arg-type]
+        async with use_client(cast(AsyncClient, per_request)):
             await asyncio.sleep(0)  # let other tasks run between set & read
-            return get_client(), per_request  # type: ignore[return-value]
+            return get_client(), per_request
 
     try:
         results = await asyncio.gather(request("a"), request("b"), request("c"))

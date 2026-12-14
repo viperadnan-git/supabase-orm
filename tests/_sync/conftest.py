@@ -18,9 +18,11 @@ code path in the orm.
 from __future__ import annotations
 
 from collections import deque
-from typing import Any
+from collections.abc import Iterator
+from typing import Any, cast
 
 import pytest
+from supabase import Client
 
 from supabase_orm._sync._client import set_client
 
@@ -123,9 +125,9 @@ class FakeClient:
 
 
 @pytest.fixture
-def fake_client() -> FakeClient:
+def fake_client() -> Iterator[FakeClient]:
     c = FakeClient()
-    set_client(c)  # type: ignore[arg-type]
+    set_client(cast(Client, c))
     try:
         yield c
     finally:

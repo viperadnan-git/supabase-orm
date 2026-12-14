@@ -15,11 +15,13 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
+from functools import cache
+from types import GenericAlias
 from typing import Any, Callable
 from uuid import UUID
 from weakref import WeakKeyDictionary
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
 Serializer = Callable[[Any], Any]
 
@@ -113,3 +115,9 @@ register_serializer(date, lambda v: v.isoformat())
 register_serializer(Decimal, str)
 register_serializer(Enum, lambda v: v.value)
 register_serializer(BaseModel, lambda v: v.model_dump(mode="json", exclude_unset=True))
+
+
+@cache
+def list_adapter(model: type[BaseModel]) -> TypeAdapter[Any]:
+    """Cached ``TypeAdapter(list[model])`` for batch row validation."""
+    return TypeAdapter(GenericAlias(list, (model,)))

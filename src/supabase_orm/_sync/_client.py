@@ -34,9 +34,9 @@ overlapping requests because the postgrest sub-client is shared.
 from __future__ import annotations
 
 import logging
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Iterator
 
 from supabase import Client, ClientOptions, create_client
 
@@ -115,7 +115,7 @@ def shutdown() -> None:
 
 
 @contextmanager
-def use_client(client: Client) -> Iterator[Client]:
+def use_client(client: Client) -> Generator[Client]:
     """Bind ``client`` for the duration of the ``with`` block only.
 
     Per-task isolated — concurrent requests don't see each other's
@@ -131,7 +131,7 @@ def use_client(client: Client) -> Iterator[Client]:
 @contextmanager
 def lifespan(
     url: str, key: str, options: ClientOptions | None = None
-) -> Iterator[Client]:
+) -> Generator[Client]:
     """Context manager that owns one ``Client`` for its lifetime.
 
     Builds the client, hands ownership to the orm via :func:`init`,

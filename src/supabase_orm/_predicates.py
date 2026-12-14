@@ -31,14 +31,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
+from typing import Any, Generic, Literal, TypeVar
+
+from pydantic import BaseModel
 
 from ._filters import compile_predicate
 
 NullsPosition = Literal["first", "last"]
-
-if TYPE_CHECKING:
-    from ._base import SupabaseModel
 
 T = TypeVar("T")
 
@@ -88,11 +87,10 @@ class Predicate:
         )
 
 
-def _flatten(p: Predicate, kind: type[Predicate]) -> list[Predicate]:
+def _flatten(p: Predicate, kind: type[_PredicateGroupBase]) -> list[Predicate]:
     """Flatten same-kind nesting (``or(or(a,b),c)`` → ``or(a,b,c)``)."""
     if isinstance(p, kind):
-        # ``parts`` is set by the And/Or subclasses below; safe to read here.
-        return list(p.parts)  # type: ignore[attr-defined]
+        return list(p.parts)
     return [p]
 
 
@@ -161,7 +159,7 @@ class Column(Generic[T]):
 
     __slots__ = ("_name", "_model")
 
-    def __init__(self, name: str, model: type[SupabaseModel]) -> None:
+    def __init__(self, name: str, model: type[BaseModel]) -> None:
         self._name = name
         self._model = model
 
@@ -176,12 +174,12 @@ class Column(Generic[T]):
 
     # ``__eq__`` / ``__ne__`` deliberately return Predicate, not bool — same
     # trick SQLAlchemy uses. Type checkers want ``bool`` here, so we suppress
-    # the override warning per method.
+    # the override error per method.
 
-    def __eq__(self, other: T) -> Predicate:  # type: ignore[override]
+    def __eq__(self, other: T) -> Predicate:  # ty: ignore[incompatible-method-override]
         return self._atom("eq", other)
 
-    def __ne__(self, other: T) -> Predicate:  # type: ignore[override]
+    def __ne__(self, other: T) -> Predicate:  # ty: ignore[incompatible-method-override]
         return self._atom("neq", other)
 
     def __lt__(self, other: T) -> Predicate:
@@ -289,7 +287,7 @@ class _FieldsAccess:
 
     __slots__ = ("_model", "_columns")
 
-    def __init__(self, model: type[SupabaseModel]) -> None:
+    def __init__(self, model: type[BaseModel]) -> None:
         self._model = model
         self._columns: dict[str, Column[Any]] = {
             name: Column(name, model) for name in model.model_fields

@@ -16,7 +16,7 @@ Most users won't need ``register_op`` directly; it's mainly an internal hook.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Callable, overload
 
 from ._serializers import serialize
 
@@ -34,6 +34,22 @@ VALUE_FORMATTERS: dict[str, ValueFormatter] = {}
 PREDICATES = VALUE_FORMATTERS
 
 
+@overload
+def register_op(
+    name: str,
+    *,
+    wire: str | None = ...,
+    builder: None = ...,
+    predicate: ValueFormatter | None = ...,
+) -> Callable[[BuilderCall], BuilderCall]: ...
+@overload
+def register_op(
+    name: str,
+    *,
+    wire: str | None = ...,
+    builder: BuilderCall,
+    predicate: ValueFormatter | None = ...,
+) -> BuilderCall: ...
 def register_op(
     name: str,
     *,

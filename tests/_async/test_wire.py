@@ -16,9 +16,11 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from enum import Enum
+from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
+from supabase import AsyncClient
 
 from supabase_orm._async import SupabaseModel
 
@@ -349,7 +351,7 @@ async def test_query_update_with_order_limit_does_not_raise_attribute_error():
         def table(self, name):
             return pg.table(name)
 
-    async with use_client(_Shim()):
+    async with use_client(cast(AsyncClient, _Shim())):
         for chain in (
             lambda: Row.query.eq("n", 1).order_by("name").limit(10).update(name="x"),
             lambda: Row.query.eq("n", 1).limit(5).delete(),
@@ -634,7 +636,7 @@ async def test_retry_toggle_reaches_postgrest_builder():
         def table(self, name):
             return pg.table(name)
 
-    async with use_client(_Shim()):
+    async with use_client(cast(AsyncClient, _Shim())):
         assert Row.query.raw().request.retry_enabled is True
         assert Row.query.retry(False).raw().request.retry_enabled is False
 

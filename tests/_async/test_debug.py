@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
 from postgrest import AsyncPostgrestClient
+from supabase import AsyncClient
 
 from supabase_orm._async import ExplainResult, SupabaseModel, set_client
 
@@ -35,7 +37,7 @@ def pg_client():
         "http://localhost:54321/rest/v1",
         headers={"apikey": "secret-key", "Authorization": "Bearer tok"},
     )
-    set_client(_ClientShim(pg))  # type: ignore[arg-type]
+    set_client(cast(AsyncClient, _ClientShim(pg)))
     try:
         yield pg
     finally:

@@ -11,7 +11,7 @@ Don't reuse a builder after a terminal call; create a fresh one off ``Model.quer
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from enum import StrEnum
 from typing import (
     TYPE_CHECKING,
@@ -63,7 +63,7 @@ from .._explain import from_builder as _explain_from_builder
 from .._filters import apply_op, compile_predicate
 from .._predicates import Column, Order, Predicate
 from .._returning import ReturnMode, validate_returning
-from .._serializers import serialize
+from .._serializers import list_adapter, serialize
 from ._client import get_client
 from ._log import execute_logged
 
@@ -74,19 +74,6 @@ if TYPE_CHECKING:
 # to any Pydantic model (not just SupabaseModel subclasses).
 T = TypeVar("T", bound=BaseModel)
 U = TypeVar("U", bound=BaseModel)
-
-
-# Cache ``TypeAdapter(list[Model])`` per target — adapter creation is non-trivial
-# and ``as_()`` is hot.
-_BASEMODEL_ADAPTERS: dict[type[BaseModel], TypeAdapter] = {}
-
-
-def _adapter_for(model: type[BaseModel]) -> TypeAdapter:
-    a = _BASEMODEL_ADAPTERS.get(model)
-    if a is None:
-        a = TypeAdapter(list[model])
-        _BASEMODEL_ADAPTERS[model] = a
-    return a
 
 
 # ─── Filter mixin (typed operator surface) ────────────────────────────────
@@ -190,11 +177,11 @@ class _Filterable:
     def or_(self, *args: Any) -> Self:
         if not args:
             raise SupabaseORMUsageError("or_() requires at least one branch.")
-        is_pred = [isinstance(a, Predicate) for a in args]
-        if all(is_pred):
-            compiled = ",".join(cast(Predicate, a)._compile() for a in args)
+        preds = [a for a in args if isinstance(a, Predicate)]
+        if len(preds) == len(args):
+            compiled = ",".join(p._compile() for p in preds)
             return self._apply_predicate_group(f"or({compiled})")
-        if not any(is_pred):
+        if not preds:
             compiled = _compile_branches(self._model, args)
             return self._apply_predicate_group(f"or({compiled})")
         raise SupabaseORMUsageError(
@@ -323,9 +310,7 @@ class QueryBuilder(_Filterable, Generic[T]):
         page_two = await Pet.query.eq("adopted", False).paginate(2).all()
     """
 
-    _model: type[T]
-
-    def __init__(self, model: type[T]) -> None:
+    def __init__(self, model: type["SupabaseModel"]) -> None:
         self._model = model
         self._select: str = model.__select__
         # When set by ``as_(plain BaseModel)``, overrides row validation —
@@ -462,12 +447,12 @@ class QueryBuilder(_Filterable, Generic[T]):
                     "Either point both SupabaseModels at the same __table__, "
                     "or pass a plain BaseModel for validation-only rebinding."
                 )
-            self._model = cast("type[T]", target)
+            self._model = target
             self._select = target.__select__
             self._validator = None
             return cast("QueryBuilder[U]", self)
 
-        self._validator = _adapter_for(target)
+        self._validator = list_adapter(target)
         return cast("QueryBuilder[U]", self)
 
     async def values(self, *columns: str) -> list[dict[str, Any]]:
@@ -645,7 +630,7 @@ class QueryBuilder(_Filterable, Generic[T]):
         resp = await execute_logged(b)
         return bool(resp.data)
 
-    def iter(self, *, batch_size: int = 1000) -> AsyncIterator[T]:
+    def iter(self, *, batch_size: int = 1000) -> AsyncGenerator[T]:
         """Yield every matching row using PK keyset pagination.
 
         Constant-time per batch (uses the PK index). Owns ordering and
@@ -674,7 +659,7 @@ class QueryBuilder(_Filterable, Generic[T]):
                 )
         return self._iter_impl(pk, batch_size)
 
-    async def _iter_impl(self, pk: str, batch_size: int) -> AsyncIterator[T]:
+    async def _iter_impl(self, pk: str, batch_size: int) -> AsyncGenerator[T]:
         cursor: Any = None
         while True:
             b = self._make_select()
@@ -723,14 +708,14 @@ class QueryBuilder(_Filterable, Generic[T]):
         Returns:
             The deleted rows, or ``None`` when ``returning="minimal"``.
         """
-        validate_returning(returning)
+        method = validate_returning(returning)
         if not allow_unfiltered and not self._has_filter():
             raise SupabaseORMUsageError(
                 "Refusing unfiltered .delete() — chain at least one filter or "
                 "pass allow_unfiltered=True to wipe the table."
             )
         b = self._model._project(
-            get_client().table(self._model.__table__).delete(returning=returning),
+            get_client().table(self._model.__table__).delete(returning=method),
             returning,
         )
         b = self._replay(b)
@@ -774,7 +759,7 @@ class QueryBuilder(_Filterable, Generic[T]):
         Returns:
             The updated rows, or ``None`` when ``returning="minimal"``.
         """
-        validate_returning(returning)
+        method = validate_returning(returning)
         if not allow_unfiltered and not self._has_filter():
             raise SupabaseORMUsageError(
                 "Refusing unfiltered .update() — chain at least one filter or "
@@ -786,9 +771,7 @@ class QueryBuilder(_Filterable, Generic[T]):
             )
         payload = {k: serialize(v) for k, v in values.items()}
         b = self._model._project(
-            get_client()
-            .table(self._model.__table__)
-            .update(payload, returning=returning),
+            get_client().table(self._model.__table__).update(payload, returning=method),
             returning,
         )
         b = self._replay(b)
@@ -801,9 +784,5 @@ class QueryBuilder(_Filterable, Generic[T]):
     # ─── Helpers ───────────────────────────────────────────────────────────
 
     def _validate_rows(self, data: list[dict[str, Any]]) -> list[T]:
-        if self._validator is not None:
-            return self._validator.validate_python(data)
-        adapter = self._model.__list_adapter__
-        if adapter is not None:
-            return adapter.validate_python(data)
-        return [self._model.model_validate(r) for r in data]
+        adapter = self._validator or list_adapter(self._model)
+        return adapter.validate_python(data)

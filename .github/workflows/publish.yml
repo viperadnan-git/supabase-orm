@@ -46,6 +46,7 @@ jobs:
       - name: Lint
         run: |
           uv run ruff check .
+          uv run ty check
           uv run python scripts/gen_sync.py --check
 
       - name: Run mock tests
