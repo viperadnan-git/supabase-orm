@@ -1,6 +1,7 @@
 ---
+description: "Pydantic ORM for Supabase: define tables as Pydantic models, query with a typed builder, embed relations, and run the same code async or sync."
 template: home.html
-title: supabase-orm
+title: Pydantic ORM for Supabase
 hide:
   - navigation
   - toc

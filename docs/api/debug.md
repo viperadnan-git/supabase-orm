@@ -1,4 +1,5 @@
 ---
+description: "Debug supabase-orm queries: inspect the PostgREST request a query will send with ExplainResult, and choose what writes return with ReturnMode."
 search:
   boost: 2
 ---

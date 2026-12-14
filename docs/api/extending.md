@@ -1,4 +1,5 @@
 ---
+description: "Extend supabase-orm with custom filter operators via register_op and custom value serializers via register_serializer."
 search:
   boost: 2
 ---

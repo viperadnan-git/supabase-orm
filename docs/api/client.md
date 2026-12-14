@@ -1,4 +1,5 @@
 ---
+description: "Manage the Supabase client in supabase-orm: lifespan for FastAPI, init and shutdown, set_client, get_client and use_client, async or sync."
 search:
   boost: 2
 ---
