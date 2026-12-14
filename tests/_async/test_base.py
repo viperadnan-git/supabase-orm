@@ -657,7 +657,7 @@ async def test_bulk_create_minimal_returns_none(fake_client):
     )
     assert result is None
     ins = next(c for c in fake_client.builders[-1].calls if c[0] == "insert")
-    assert ins[2] == {"returning": "minimal"}
+    assert ins[2] == {"returning": "minimal", "default_to_null": False}
 
 
 async def test_bulk_create_empty_minimal_returns_none(fake_client):
@@ -750,3 +750,115 @@ async def test_create_minimal_does_not_select(fake_client):
         returning="minimal", id=uuid4(), name="x", species="c", adopted=False
     )
     assert all(c[0] != "select" for c in fake_client.builders[0].calls)
+
+
+# ─── bulk writes: mixed keys, relation refetch ───────────────────────────
+
+
+@pytest.mark.parametrize("method", ["bulk_create", "bulk_upsert"])
+async def test_bulk_write_missing_keys_use_column_defaults(fake_client, method):
+    """Rows with different keys: missing columns take the DB default, not NULL."""
+    await getattr(Pet, method)(
+        [{"id": uuid4(), "name": "A"}, {"id": uuid4(), "name": "B", "adopted": True}],
+        returning="minimal",
+    )
+    write = fake_client.builders[0].calls[0]
+    assert write[2].get("default_to_null") is False
+
+
+def _owned(pid: UUID, name: str) -> dict[str, Any]:
+    return {"id": str(pid), "name": name, "owner": {"id": str(uuid4()), "email": "o@x"}}
+
+
+async def test_bulk_create_refetch_keeps_input_order(fake_client):
+    a, b = uuid4(), uuid4()
+    fake_client.queue(
+        FakeResponse(data=[{"id": str(a)}, {"id": str(b)}]),  # insert
+        FakeResponse(data=[_owned(b, "B"), _owned(a, "A")]),  # refetch, any order
+    )
+    rows = await PetWithOwner.bulk_create(
+        [{"id": a, "name": "A"}, {"id": b, "name": "B"}]
+    )
+    assert [r.name for r in rows] == ["A", "B"]
+
+
+async def test_bulk_create_refetch_is_chunked(fake_client):
+    ids = [uuid4() for _ in range(450)]
+    fake_client.queue(FakeResponse(data=[{"id": str(i)} for i in ids]))
+    for start in range(0, 450, 200):
+        chunk = ids[start : start + 200]
+        fake_client.queue(FakeResponse(data=[_owned(i, str(i)) for i in chunk]))
+    rows = await PetWithOwner.bulk_create([{"id": i, "name": str(i)} for i in ids])
+    assert [r.id for r in rows] == ids
+    refetches = [c for b in fake_client.builders[1:] for c in b.calls if c[0] == "in_"]
+    assert [len(c[1][1]) for c in refetches] == [200, 200, 50]
+
+
+# ─── save() after loading ────────────────────────────────────────────────
+
+
+async def test_save_after_get_sends_only_changed_fields(fake_client):
+    row = {"id": str(uuid4()), "name": "A", "species": "cat", "adopted": False}
+    fake_client.queue(FakeResponse(data=[row]))
+    pet = await Pet.get(row["id"])
+    pet.name = "B"
+    fake_client.queue(FakeResponse(data=[{**row, "name": "B"}]))
+    await pet.save()
+    update = next(c for c in fake_client.builders[-1].calls if c[0] == "update")
+    assert update[1][0] == {"name": "B"}
+
+
+def test_constructed_instance_keeps_its_fields_dirty():
+    pet = Pet(id=uuid4(), name="A", species="cat", adopted=False)
+    assert pet.model_fields_set == {"id", "name", "species", "adopted"}
+
+
+# ─── query.update()/delete() on relations a write can't embed ────────────
+
+
+class PetActiveOwner(SupabaseModel, table="pets_active_owner_base"):
+    id: UUID
+    name: str
+    owner: Annotated[User | None, Relation(filter={"email": "x"})] = None
+
+
+def _calls(builder) -> list[str]:
+    return [c[0] for c in builder.calls]
+
+
+async def test_query_update_on_inner_relation_refetches_with_embeds(fake_client):
+    a = uuid4()
+    fake_client.queue(
+        FakeResponse(data=[_owned(a, "A")]),  # matching rows
+        FakeResponse(data=None),  # update by pk
+        FakeResponse(data=[_owned(a, "Z")]),  # refetch with embeds
+    )
+    rows = await PetWithOwner.query.eq("name", "A").update(name="Z")
+    assert [r.name for r in rows] == ["Z"]
+    assert rows[0].owner.email == "o@x"
+    write = fake_client.builders[1]
+    assert _calls(write)[:2] == ["update", "in_"]
+
+
+async def test_query_delete_on_inner_relation_returns_rows_read_before(fake_client):
+    a = uuid4()
+    fake_client.queue(FakeResponse(data=[_owned(a, "A")]), FakeResponse(data=None))
+    rows = await PetWithOwner.query.eq("name", "A").delete()
+    assert [r.name for r in rows] == ["A"]
+    assert _calls(fake_client.builders[1])[:2] == ["delete", "in_"]
+
+
+async def test_query_write_on_filtered_relation_keeps_filter_off_the_write(fake_client):
+    """The relation filter narrows the read; the write is by primary key only."""
+    a = uuid4()
+    fake_client.queue(FakeResponse(data=[_owned(a, "A")]), FakeResponse(data=None))
+    await PetActiveOwner.query.eq("name", "A").delete(returning="minimal")
+    read, write = fake_client.builders
+    assert ("eq", ("owner.email", "x"), {}) in read.calls
+    assert "eq" not in _calls(write)
+
+
+async def test_query_write_with_no_matching_rows_skips_the_write(fake_client):
+    fake_client.queue(FakeResponse(data=[]))
+    assert await PetWithOwner.query.eq("name", "none").update(name="Z") == []
+    assert len(fake_client.builders) == 1

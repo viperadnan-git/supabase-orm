@@ -15,7 +15,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, TypeAdapter
 
-from .._serializers import list_adapter, serialize
+from .._serializers import LOADED, list_adapter, serialize
 from ._client import get_client
 from ._log import execute_logged
 
@@ -49,7 +49,7 @@ async def rpc(name: str, model: type[T], **params: Any) -> list[T]:
     rows = resp.data or []
     if not isinstance(rows, list):
         rows = [rows]
-    return list_adapter(model).validate_python(rows)
+    return list_adapter(model).validate_python(rows, context=LOADED)
 
 
 async def rpc_one(name: str, model: type[T], **params: Any) -> T:

@@ -54,6 +54,12 @@ _FILTERING_OPS = frozenset({_Op.OP, _Op.OR, _Op.MATCH})
 # Op kinds that conflict with iter() — iter owns ordering and pagination.
 _ITER_FORBIDDEN_OPS = frozenset({_Op.ORDER, _Op.LIMIT, _Op.OFFSET, _Op.RANGE})
 
+# Keys per ``in.(...)`` read/write: short URLs, under max-rows (default 1000).
+_PK_CHUNK = 200
+# Keyset page size for reading the keys a keyed write targets.
+_KEY_PAGE = 1000
+
+from postgrest import ReturnMethod
 from pydantic import BaseModel, TypeAdapter
 
 from .._exceptions import (
@@ -66,7 +72,7 @@ from .._explain import from_builder as _explain_from_builder
 from .._filters import apply_op, compile_predicate
 from .._predicates import Column, Order, Predicate
 from .._returning import ReturnMode, validate_returning
-from .._serializers import list_adapter, serialize
+from .._serializers import LOADED, list_adapter, serialize
 from ._client import get_client
 from ._log import execute_logged
 
@@ -563,7 +569,7 @@ class QueryBuilder(_Filterable, Generic[T]):
     def _apply_relation_filters_on(self, target: Any) -> Any:
         """Apply pre-baked ``Relation(filter=...)`` clauses to ``target``."""
         for col, op, value in self._model.__relation_filter_specs__:
-            target = target.filter(col, op, value)
+            target = apply_op(target, op, col, value)
         return target
 
     def _has_filter(self) -> bool:
@@ -654,15 +660,24 @@ class QueryBuilder(_Filterable, Generic[T]):
             raise SupabaseORMUsageError(
                 f"{model.__name__}.iter() needs __pk__ {pk!r} to be a model field."
             )
+        self._check_keyset("iter()")
+        return self._iter_impl(pk, batch_size)
+
+    def _check_keyset(self, terminal: str) -> None:
         for op in self._ops:
             if op[0] in _ITER_FORBIDDEN_OPS:
                 raise SupabaseORMUsageError(
-                    f"iter() owns ordering and pagination — drop the chained "
+                    f"{terminal} owns ordering and pagination — drop the chained "
                     f".{op[0].value}() call."
                 )
-        return self._iter_impl(pk, batch_size)
 
     def _iter_impl(self, pk: str, batch_size: int) -> Generator[T]:
+        for data in self._batches(pk, batch_size):
+            for row in self._validate_rows(data):
+                yield row
+
+    def _batches(self, pk: str, batch_size: int) -> Generator[list[dict[str, Any]]]:
+        """Raw row batches in primary-key order, by keyset pagination."""
         cursor: Any = None
         while True:
             b = self._make_select()
@@ -673,14 +688,43 @@ class QueryBuilder(_Filterable, Generic[T]):
             data = resp.data or []
             if not data:
                 return
-            rows = self._validate_rows(data)
-            for row in rows:
-                yield row
+            yield data
             if len(data) < batch_size:
                 return
             # Cursor from raw dict, not the validated row — works when
             # ``as_(plain BaseModel)`` strips the PK from the row type.
             cursor = data[-1][pk]
+
+    def _fetch_by_pk(self, pks: list[Any]) -> list[dict[str, Any]]:
+        """Raw rows for ``pks`` with this query's select, in ``pks`` order."""
+        pk = self._model.__pk__
+        found: dict[str, dict[str, Any]] = {}
+        for start in range(0, len(pks), _PK_CHUNK):
+            b = (
+                get_client()
+                .table(self._model.__table__)
+                .select(self._select)
+                .in_(pk, pks[start : start + _PK_CHUNK])
+            )
+            resp = execute_logged(self._apply_relation_filters_on(b))
+            for row in resp.data or []:
+                found[str(row[pk])] = row
+        return [found[str(p)] for p in pks if str(p) in found]
+
+    def _keyed_write(
+        self, terminal: str, write: Callable[[], Any]
+    ) -> list[dict[str, Any]]:
+        """Read matching rows, then ``write`` them by primary key. Not atomic.
+
+        PostgREST applies ``!inner`` and relation filters only on reads.
+        """
+        self._check_keyset(terminal)
+        pk = self._model.__pk__
+        rows = [row for data in self._batches(pk, _KEY_PAGE) for row in data]
+        pks = [row[pk] for row in rows]
+        for start in range(0, len(pks), _PK_CHUNK):
+            execute_logged(write().in_(pk, pks[start : start + _PK_CHUNK]))
+        return rows
 
     # ─── Write terminals ───────────────────────────────────────────────────
 
@@ -703,6 +747,9 @@ class QueryBuilder(_Filterable, Generic[T]):
     ) -> list[T] | None:
         """Bulk-delete every matching row.
 
+        On models with ``!inner`` or filtered relations, matching rows are read
+        first, then written by primary key: two steps, not atomic.
+
         Args:
             allow_unfiltered: Required to delete every row when no filter is
                 chained; PostgREST also rejects unfiltered DELETE server-side.
@@ -717,6 +764,16 @@ class QueryBuilder(_Filterable, Generic[T]):
                 "Refusing unfiltered .delete() — chain at least one filter or "
                 "pass allow_unfiltered=True to wipe the table."
             )
+        if self._model._refetch_writes():
+            rows = self._keyed_write(
+                "delete()",
+                lambda: (
+                    get_client()
+                    .table(self._model.__table__)
+                    .delete(returning=ReturnMethod.minimal)
+                ),
+            )
+            return None if returning == "minimal" else self._validate_rows(rows)
         b = self._model._project(
             get_client().table(self._model.__table__).delete(returning=method),
             returning,
@@ -753,6 +810,9 @@ class QueryBuilder(_Filterable, Generic[T]):
     ) -> list[T] | None:
         """Bulk-update every matching row.
 
+        On models with ``!inner`` or filtered relations, matching rows are read
+        first, then written by primary key: two steps, not atomic.
+
         Args:
             allow_unfiltered: Required to update every row when no filter is
                 chained.
@@ -773,6 +833,20 @@ class QueryBuilder(_Filterable, Generic[T]):
                 "update() requires at least one key=value to set."
             )
         payload = {k: serialize(v) for k, v in values.items()}
+        if self._model._refetch_writes():
+            rows = self._keyed_write(
+                "update()",
+                lambda: (
+                    get_client()
+                    .table(self._model.__table__)
+                    .update(payload, returning=ReturnMethod.minimal)
+                ),
+            )
+            if returning == "minimal":
+                return None
+            return self._validate_rows(
+                self._fetch_by_pk([r[self._model.__pk__] for r in rows])
+            )
         b = self._model._project(
             get_client().table(self._model.__table__).update(payload, returning=method),
             returning,
@@ -788,4 +862,4 @@ class QueryBuilder(_Filterable, Generic[T]):
 
     def _validate_rows(self, data: list[dict[str, Any]]) -> list[T]:
         adapter = self._validator or list_adapter(self._model)
-        return adapter.validate_python(data)
+        return adapter.validate_python(data, context=LOADED)

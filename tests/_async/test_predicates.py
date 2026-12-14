@@ -112,7 +112,8 @@ def test_predicate_serializes_values_via_filter_layer():
     assert p._compile() == f"id.eq.{u}"
 
     dt = datetime(2024, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
-    assert (Row.f.created_at == dt)._compile() == f"created_at.eq.{dt.isoformat()}"
+    # ":" is reserved in logic trees, so timestamps are quoted.
+    assert (Row.f.created_at == dt)._compile() == f'created_at.eq."{dt.isoformat()}"'
 
 
 # ─── Composition: |, &, ~ ────────────────────────────────────────────────

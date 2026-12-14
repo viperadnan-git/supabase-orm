@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-from uuid import uuid4
+from typing import Annotated
+from uuid import UUID, uuid4
 
 import pytest
 
 from supabase_orm import (
+    Relation,
+    SupabaseModel,
     SupabaseORMDoesNotExist,
     SupabaseORMMultipleObjectsReturned,
 )
 
-from .conftest import Owner, Pet
+from .conftest import Owner, Pet, PetWithOwnerInner
 
 
 def _snapshot(model_instance) -> dict:
@@ -78,6 +81,28 @@ async def test_instance_update(clean):
     fresh = await Owner.get(o.id)
     assert fresh.email == new_email
     assert fresh.is_active is False
+
+
+async def test_bulk_create_mixed_keys_use_column_defaults(clean):
+    """A column set in one row and missing from another takes its default."""
+    a, b = await Owner.bulk_create(
+        [
+            {"email": f"d-{uuid4()}@x.test"},
+            {"email": f"e-{uuid4()}@x.test", "is_active": False},
+        ]
+    )
+    assert (a.is_active, b.is_active) == (True, False)
+
+
+async def test_bulk_upsert_mixed_keys_use_column_defaults(clean):
+    a, b = await Owner.bulk_upsert(
+        [
+            {"email": f"f-{uuid4()}@x.test"},
+            {"email": f"g-{uuid4()}@x.test", "is_active": False},
+        ],
+        on_conflict="email",
+    )
+    assert (a.is_active, b.is_active) == (True, False)
 
 
 async def test_query_update_bulk(clean):
@@ -400,3 +425,53 @@ async def test_create_minimal_with_relations_model_does_not_refetch(clean):
         returning="minimal",
     )
     assert result is None
+
+
+# ─── Query writes on relations a write can't embed ──────────────────────
+
+
+class PetActiveOwner(SupabaseModel, table="orm_test_pets"):
+    id: UUID
+    name: str
+    species: str
+    owner: Annotated[Owner | None, Relation(filter={"is_active": True})] = None
+
+
+async def test_query_update_inner_relation_returns_embedded_rows(clean):
+    owner = await Owner.create(email=f"i-{uuid4()}@x.test")
+    pet = await _seed_pet(owner.id)
+    rows = await PetWithOwnerInner.query.eq("id", pet.id).update(species="dog")
+    assert [(r.species, r.owner.id) for r in rows] == [("dog", owner.id)]
+
+
+async def test_query_delete_inner_relation_returns_deleted_rows(clean):
+    owner = await Owner.create(email=f"i-{uuid4()}@x.test")
+    pet = await _seed_pet(owner.id)
+    rows = await PetWithOwnerInner.query.eq("id", pet.id).delete()
+    assert [(r.id, r.owner.id) for r in rows] == [(pet.id, owner.id)]
+    assert await Pet.find(pet.id) is None
+
+
+async def test_query_update_and_delete_filtered_relation(clean):
+    owner = await Owner.create(email=f"f-{uuid4()}@x.test")
+    keep, change = await _seed_pet(owner.id), await _seed_pet(owner.id)
+    rows = await PetActiveOwner.query.eq("id", change.id).update(species="dog")
+    assert [r.id for r in rows] == [change.id]
+    assert (await Pet.get(keep.id)).species == "cat"
+    await PetActiveOwner.query.eq("id", change.id).delete(returning="minimal")
+    assert await Pet.find(change.id) is None
+
+
+# ─── save() writes only what changed ─────────────────────────────────────
+
+
+async def test_save_after_fetch_keeps_concurrent_changes(clean):
+    owner = await Owner.create(email=f"s-{uuid4()}@x.test")
+    pet = await _seed_pet(owner.id)
+    first, second = await Pet.get(pet.id), await Pet.get(pet.id)
+    first.name = "renamed"
+    await first.save()
+    second.species = "dog"
+    await second.save()
+    fresh = await Pet.get(pet.id)
+    assert (fresh.name, fresh.species) == ("renamed", "dog")

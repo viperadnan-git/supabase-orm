@@ -462,10 +462,8 @@ async def test_values_requires_columns(fake_client):
 async def test_relation_filter_emitted_on_terminal(fake_client):
     fake_client.queue(FakeResponse(data=[]))
     await Post.query.eq("id", uuid4()).all()
-    # Should have a filter() call applying the relation filter
-    # 'author.is_active' op='eq' value='true'.
-    filters = [c for c in fake_client.builders[0].calls if c[0] == "filter"]
-    assert any(f[1] == ("author.is_active", "eq", "true") for f in filters), filters
+    calls = fake_client.builders[0].calls
+    assert ("eq", ("author.is_active", True), {}) in calls, calls
 
 
 # ─── raw escape hatch ────────────────────────────────────────────────────
@@ -475,8 +473,7 @@ async def test_raw_returns_builder_with_relation_filters_applied(fake_client):
     qb = Post.query.eq("id", uuid4())
     b = qb.raw()
     # raw() applies relation filters but does not call execute.
-    filters = [c for c in b.calls if c[0] == "filter"]
-    assert any(f[1][0] == "author.is_active" for f in filters)
+    assert ("eq", ("author.is_active", True), {}) in b.calls
 
 
 # ─── QueryBuilder.update/delete returning= mode ─────────────────────────

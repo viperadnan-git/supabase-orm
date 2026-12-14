@@ -117,6 +117,11 @@ register_serializer(Enum, lambda v: v.value)
 register_serializer(BaseModel, lambda v: v.model_dump(mode="json", exclude_unset=True))
 
 
+# Validation context marking rows read from the database.
+_LOADED_KEY = "supabase_orm_loaded"
+LOADED: dict[str, bool] = {_LOADED_KEY: True}
+
+
 @cache
 def list_adapter(model: type[BaseModel]) -> TypeAdapter[Any]:
     """Cached ``TypeAdapter(list[model])`` for batch row validation."""

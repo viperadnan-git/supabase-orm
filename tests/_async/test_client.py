@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import cast
 
 import pytest
-from supabase import AsyncClient
+from supabase import AsyncClient, acreate_client
 
 from supabase_orm._async import (
     SupabaseORMUsageError,
@@ -43,59 +43,68 @@ def test_set_none_clears():
 # ─── init / shutdown ─────────────────────────────────────────────────────
 
 
-class _FakeSubclient:
-    def __init__(self) -> None:
-        self.closed = False
-
-    async def aclose(self) -> None:
-        self.closed = True
+async def _real_client() -> AsyncClient:
+    """A real supabase-py client; building one sends no requests."""
+    return await acreate_client("https://example.supabase.co", "k" * 40)
 
 
-class _FakeOwnedClient:
-    """Minimal stand-in for ``AsyncClient`` exposing the subclients
-    ``shutdown()`` walks: postgrest / auth / storage / functions."""
-
-    def __init__(self) -> None:
-        self.postgrest = _FakeSubclient()
-        self.auth = _FakeSubclient()
-        self.storage = _FakeSubclient()
-        self.functions = _FakeSubclient()
+def _pools(client: AsyncClient) -> dict:
+    """Every sub-client's HTTP pool (builds the lazy storage/functions ones)."""
+    return {
+        "postgrest": client.postgrest.session,
+        "auth": client.auth._http_client,
+        "storage": client.storage.session,
+        "functions": client.functions._client,
+    }
 
 
 async def test_init_binds_and_returns_client():
-    client = _FakeOwnedClient()
+    client = await _real_client()
     try:
-        returned = init(cast(AsyncClient, client))
-        assert returned is client
+        assert init(client) is client
         assert get_client() is client
     finally:
         await shutdown()
 
 
-async def test_shutdown_closes_init_owned_client():
-    client = _FakeOwnedClient()
-    init(cast(AsyncClient, client))
+async def test_shutdown_closes_every_http_pool():
+    client = await _real_client()
+    pools = _pools(client)
+    init(client)
     await shutdown()
-    for sub in (client.postgrest, client.auth, client.storage, client.functions):
-        assert sub.closed is True
+    assert [name for name, pool in pools.items() if not pool.is_closed] == []
     with pytest.raises(SupabaseORMUsageError):
         get_client()
 
 
+async def test_shutdown_does_not_build_unused_sub_clients():
+    client = await _real_client()
+    init(client)
+    await shutdown()
+    assert client._storage is None
+    assert client._functions is None
+
+
 async def test_shutdown_does_not_close_set_client_owned():
-    """set_client() doesn't transfer ownership — shutdown() unbinds but
-    must NOT close the user's client."""
-    client = _FakeOwnedClient()
-    set_client(cast(AsyncClient, client))
+    """set_client() doesn't transfer ownership: shutdown() unbinds only."""
+    client = await _real_client()
+    pools = _pools(client)
+    set_client(client)
+    await shutdown()
+    assert [name for name, pool in pools.items() if pool.is_closed] == []
+    with pytest.raises(SupabaseORMUsageError):
+        get_client()
+
+
+async def test_init_warns_when_replacing_an_owned_client(caplog):
+    first, second = await _real_client(), await _real_client()
     try:
-        await shutdown()
-        for sub in (client.postgrest, client.auth, client.storage, client.functions):
-            assert sub.closed is False
-        with pytest.raises(SupabaseORMUsageError):
-            get_client()
+        init(first)
+        with caplog.at_level("WARNING", logger="supabase_orm"):
+            init(second)
+        assert "still open" in caplog.text
     finally:
-        # Caller owns teardown; mirror what a real caller would do.
-        pass
+        await shutdown()
 
 
 async def test_shutdown_idempotent_and_safe_with_no_client():

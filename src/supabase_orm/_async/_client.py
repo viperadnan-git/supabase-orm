@@ -11,13 +11,17 @@ Bind a client once at startup, optionally override per-request::
     ...
     await shutdown()
 
-    # per-request RLS (FastAPI middleware)
+    # per-request RLS (FastAPI middleware); request clients share one HTTP
+    # pool, so none is left open per request
+    http = httpx.AsyncClient()
+
     @app.middleware("http")
     async def per_request_client(request, call_next):
         if (auth := request.headers.get("authorization")):
-            jwt = auth.removeprefix("Bearer ")
-            client = await acreate_client(URL, ANON_KEY)
-            client.postgrest.auth(jwt)
+            client = await acreate_client(
+                URL, ANON_KEY, AsyncClientOptions(httpx_client=http)
+            )
+            client.postgrest.auth(auth.removeprefix("Bearer "))
             async with use_client(client):
                 return await call_next(request)
         return await call_next(request)
@@ -82,6 +86,11 @@ def init(client: AsyncClient) -> AsyncClient:
         init(await acreate_client(URL, KEY))
     """
     global _owned_client
+    if _owned_client is not None and _owned_client is not client:
+        _log.warning(
+            "supabase_orm: init() replaced an owned client that is still open; "
+            "call shutdown() first to close it."
+        )
     _owned_client = client
     set_client(client)
     return client
@@ -98,15 +107,19 @@ async def shutdown() -> None:
     if _owned_client is None:
         return
     client, _owned_client = _owned_client, None
-    # supabase-py's AsyncClient has no top-level close as of 2.x — drain
-    # each subclient's httpx pool individually.
-    for sub in ("postgrest", "auth", "storage", "functions"):
-        obj = getattr(client, sub, None)
-        close = getattr(obj, "aclose", None)
-        if close is None:
+    # No AsyncClient close: close each sub-client pool. Private attrs, so a
+    # rename (or a lazy sub-client never built) is skipped, not a crash.
+    for sub, attr in (
+        ("_postgrest", "session"),
+        ("auth", "_http_client"),
+        ("_storage", "session"),
+        ("_functions", "_client"),
+    ):
+        pool = getattr(getattr(client, sub, None), attr, None)
+        if pool is None:
             continue
         try:
-            await close()
+            await pool.aclose()
         except Exception as exc:  # noqa: BLE001
             _log.warning("supabase_orm: failed to close %s: %r", sub, exc)
 

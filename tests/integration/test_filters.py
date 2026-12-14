@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from uuid import uuid4
+from datetime import datetime
+from typing import Annotated
+from uuid import UUID, uuid4
 
 import pytest
+
+from supabase_orm import Relation, SupabaseModel
 
 from .conftest import Owner, Pet
 
@@ -130,3 +134,68 @@ async def test_text_search_variants(clean, variant):
     )
     rows = await getattr(Pet.query, variant)("name", "fluffy").all()
     assert any(r.id == p.id for r in rows)
+
+
+# ─── Values with reserved characters ─────────────────────────────────────
+
+_TRICKY = ['say "hi", ok', "back\\slash, x"]
+
+
+async def _seed_tricky() -> None:
+    owner = await Owner.create(email=f"t-{uuid4()}@x.test")
+    base = dict(owner_id=owner.id, species="cat", adopted=False, amount=0)
+    await Pet.bulk_create(
+        [
+            {**base, "name": _TRICKY[0], "tags": ["a,b"]},
+            {**base, "name": _TRICKY[1], "tags": ["c"]},
+            {**base, "name": "plain", "tags": ["a", "b"]},
+        ]
+    )
+
+
+@pytest.mark.parametrize("name", _TRICKY)
+async def test_or_matches_values_with_quotes_and_backslashes(clean, name):
+    await _seed_tricky()
+    rows = await Pet.query.or_(Pet.f.name == name, Pet.f.name == "zz").all()
+    assert [p.name for p in rows] == [name]
+
+
+async def test_or_in_matches_quoted_values(clean):
+    await _seed_tricky()
+    rows = await Pet.query.or_(Pet.f.name.in_(_TRICKY), Pet.f.name == "zz").all()
+    assert sorted(p.name for p in rows) == sorted(_TRICKY)
+
+
+async def test_or_contains_array_element_with_comma(clean):
+    await _seed_tricky()
+    rows = await Pet.query.or_(Pet.f.tags.contains(["a,b"]), Pet.f.name == "zz").all()
+    assert [p.name for p in rows] == [_TRICKY[0]]
+
+
+class OwnerCreated(SupabaseModel, table="orm_test_owners"):
+    id: UUID
+    created_at: datetime
+
+
+async def test_or_matches_timestamps(clean):
+    owner = await Owner.create(email=f"ts-{uuid4()}@x.test")
+    stamped = await OwnerCreated.get(owner.id)
+    rows = await OwnerCreated.query.or_(
+        OwnerCreated.f.created_at == stamped.created_at,
+        OwnerCreated.f.id == uuid4(),
+    ).all()
+    assert [r.id for r in rows] == [owner.id]
+
+
+async def test_relation_filter_value_with_comma(clean):
+    email = f"a,b-{uuid4()}@x.test"
+
+    class PetOfOwner(SupabaseModel, table="orm_test_pets"):
+        id: UUID
+        owner: Annotated[Owner, Relation(join="inner", filter={"email": email})]
+
+    owner = await Owner.create(email=email)
+    pet = await Pet.create(
+        owner_id=owner.id, name="n", species="cat", adopted=False, tags=[], amount=0
+    )
+    assert [p.id for p in await PetOfOwner.query.all()] == [pet.id]

@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, overload
 
+from postgrest.utils import sanitize_array_param, sanitize_param
+
 from ._serializers import serialize
 
 BuilderCall = Callable[[Any, str, Any], Any]
@@ -95,21 +97,26 @@ def register_op(
     return _do
 
 
-def _pred_value(val: Any) -> str:
-    """Format a single value for a predicate string."""
+def _scalar(val: Any) -> Any:
+    """Serialize, with PostgREST's ``null`` / ``true`` / ``false`` literals."""
     val = serialize(val)
     if val is None:
         return "null"
     if isinstance(val, bool):
         return "true" if val else "false"
+    return val
+
+
+def _pred_value(val: Any) -> str:
+    """Format a value inside an ``or()`` / ``not()`` logic tree.
+
+    Values with reserved characters are quoted; inner quotes and backslashes
+    are escaped.
+    """
+    val = _scalar(val)
     if isinstance(val, (list, tuple, set)):
-        inner = ",".join(_pred_value(v) for v in val)
-        return f"({inner})"
-    s = str(val)
-    # PostgREST predicates use commas as separators; quote if value contains one.
-    if "," in s or "(" in s or ")" in s:
-        return f'"{s}"'
-    return s
+        return "(" + ",".join(_pred_value(v) for v in val) + ")"
+    return sanitize_param(val)
 
 
 def apply_op(builder: Any, op: str, col: str, val: Any) -> Any:
@@ -117,14 +124,6 @@ def apply_op(builder: Any, op: str, col: str, val: Any) -> Any:
     if fn is None:
         raise KeyError(f"Unknown operator: {op!r}. Registered: {sorted(OPERATORS)}")
     return fn(builder, col, val)
-
-
-def compile_value(op: str, val: Any) -> str:
-    """Wire-format the value side of a predicate (no column, no operator)."""
-    fmt = VALUE_FORMATTERS.get(op)
-    if fmt is None:
-        raise KeyError(f"Unknown operator: {op!r}")
-    return fmt(val)
 
 
 def compile_predicate(op: str, col: str, val: Any) -> str:
@@ -179,7 +178,7 @@ def _ilike(b, c, v):
 
 
 def _in_value(v: Any) -> str:
-    return "(" + ",".join(_pred_value(x).strip("()") for x in v) + ")"
+    return "(" + ",".join(_pred_value(x) for x in v) + ")"
 
 
 @register_op("in_", wire="in", predicate=_in_value)
@@ -198,7 +197,7 @@ def _is(b, c, v):
 def _array_value(val: Any) -> str:
     val = serialize(val)
     if isinstance(val, (list, tuple, set)):
-        return "{" + ",".join(_pred_value(v).strip('"') for v in val) + "}"
+        return sanitize_array_param(val)
     return _pred_value(val)
 
 

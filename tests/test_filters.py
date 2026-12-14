@@ -15,6 +15,22 @@ from supabase_orm._filters import (
     compile_predicate,
 )
 
+# ─── Logic-tree vs plain-param escaping ──────────────────────────────────
+
+
+def test_pred_value_escapes_quotes_and_backslashes():
+    assert _pred_value('say "hi", ok') == r'"say \"hi\", ok"'
+    assert _pred_value("back\\slash") == r'"back\\slash"'
+
+
+def test_in_predicate_keeps_each_value_quoted():
+    assert compile_predicate("in_", "name", ["a,b", "(c)"]) == 'name.in.("a,b","(c)")'
+
+
+def test_array_predicate_quotes_elements_with_commas():
+    assert compile_predicate("contains", "tags", ["a,b", "c"]) == 'tags.cs.{"a,b",c}'
+
+
 # ─── _pred_value ──────────────────────────────────────────────────────────
 
 

@@ -28,10 +28,10 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from .._embed import Relation, build_select, collect_relations
 from .._exceptions import SupabaseORMDoesNotExist, SupabaseORMUsageError
-from .._filters import compile_value
+from .._filters import OPERATORS
 from .._predicates import Column, _FieldsAccess
 from .._returning import ReturnMode, validate_returning
-from .._serializers import list_adapter, serialize
+from .._serializers import _LOADED_KEY, LOADED, list_adapter, serialize
 from ._client import get_client
 from ._log import execute_logged
 from ._query import QueryBuilder
@@ -50,16 +50,18 @@ def _coerce_on_conflict(spec: "str | Column | list[str | Column] | None") -> str
 
 def _compile_relation_filter_specs(
     relations: dict[str, tuple[type[BaseModel], bool, Relation]],
-) -> tuple[tuple[str, str, str], ...]:
-    """Pre-bake ``Relation(filter=...)`` specs into postgrest filter triples."""
-    specs: list[tuple[str, str, str]] = []
+) -> tuple[tuple[str, str, Any], ...]:
+    """``Relation(filter=...)`` as ``(column, op, value)``, ops checked up front."""
+    specs: list[tuple[str, str, Any]] = []
     for fname, (_cls, _is_list, relation) in relations.items():
         if not relation.filter:
             continue
         for key, val in relation.filter.items():
             col, _, op = key.partition("__")
             op = op or "eq"
-            specs.append((f"{fname}.{col}", op, compile_value(op, val)))
+            if op not in OPERATORS:
+                raise KeyError(f"Unknown operator: {op!r}")
+            specs.append((f"{fname}.{col}", op, val))
     return tuple(specs)
 
 
@@ -122,7 +124,7 @@ class SupabaseModel(BaseModel):
     __relations__: ClassVar[dict[str, tuple[type[BaseModel], bool, Relation]]] = {}
     # Pre-compiled ``(col, op, wire)`` triples ready to feed straight into
     # postgrest's ``.filter(...)``. Built once per subclass.
-    __relation_filter_specs__: ClassVar[tuple[tuple[str, str, str], ...]] = ()
+    __relation_filter_specs__: ClassVar[tuple[tuple[str, str, Any], ...]] = ()
     __list_adapter__: ClassVar[TypeAdapter | None] = None
     # ``select`` embedded in write responses; ``None`` → ``*`` + follow-up GET
     # (``!inner`` / relation filters would change which rows a write touches).
@@ -179,6 +181,11 @@ class SupabaseModel(BaseModel):
         )
         cls.f = _FieldsAccess(cls)
 
+    def model_post_init(self, context: Any, /) -> None:
+        # Loaded rows start clean so save() sends only later changes.
+        if isinstance(context, dict) and context.get(_LOADED_KEY):
+            object.__setattr__(self, "__pydantic_fields_set__", set())
+
     # ─── Builder entry point ───────────────────────────────────────────────
 
     @classmethod
@@ -220,6 +227,12 @@ class SupabaseModel(BaseModel):
     def _refetch_writes(cls) -> bool:
         return bool(cls.__relations__) and cls.__write_select__ is None
 
+    @classmethod
+    async def _refetch(cls, data: list[dict[str, Any]]) -> list[Self]:
+        """Re-read written rows with their embeds, in write order."""
+        q = cls.query
+        return q._validate_rows(await q._fetch_by_pk([r[cls.__pk__] for r in data]))
+
     @overload
     @classmethod
     async def create(
@@ -258,7 +271,7 @@ class SupabaseModel(BaseModel):
             raise ValueError(f"{cls.__name__}.create returned no rows")
         if cls._refetch_writes():
             return await cls.get(ins.data[0][cls.__pk__])
-        return cls.model_validate(ins.data[0])
+        return cls.model_validate(ins.data[0], context=LOADED)
 
     @overload
     @classmethod
@@ -296,7 +309,9 @@ class SupabaseModel(BaseModel):
         client = get_client()
         ins = await execute_logged(
             cls._project(
-                client.table(cls.__table__).insert(payload, returning=method),
+                client.table(cls.__table__).insert(
+                    payload, returning=method, default_to_null=False
+                ),
                 returning,
             )
         )
@@ -306,14 +321,8 @@ class SupabaseModel(BaseModel):
         if not data:
             return []
         if cls._refetch_writes():
-            ids = [r[cls.__pk__] for r in data]
-            return await cls.query.in_(cls.__pk__, ids).all()
-        adapter = cls.__list_adapter__
-        return (
-            adapter.validate_python(data)
-            if adapter
-            else [cls.model_validate(r) for r in data]
-        )
+            return await cls._refetch(data)
+        return cls.query._validate_rows(data)
 
     @overload
     @classmethod
@@ -391,7 +400,7 @@ class SupabaseModel(BaseModel):
             raise ValueError(f"{cls.__name__}.upsert returned no rows")
         if cls._refetch_writes():
             return await cls.get(resp.data[0][cls.__pk__])
-        return cls.model_validate(resp.data[0])
+        return cls.model_validate(resp.data[0], context=LOADED)
 
     @overload
     @classmethod
@@ -440,6 +449,8 @@ class SupabaseModel(BaseModel):
         kw: dict[str, Any] = {
             "ignore_duplicates": ignore_duplicates,
             "returning": method,
+            # Rows may set different columns; missing ones take the DB default.
+            "default_to_null": False,
         }
         normalized = _coerce_on_conflict(on_conflict)
         if normalized is not None:
@@ -455,14 +466,8 @@ class SupabaseModel(BaseModel):
         if not data:
             return []
         if cls._refetch_writes():
-            ids = [r[cls.__pk__] for r in data]
-            return await cls.query.in_(cls.__pk__, ids).all()
-        adapter = cls.__list_adapter__
-        return (
-            adapter.validate_python(data)
-            if adapter
-            else [cls.model_validate(r) for r in data]
-        )
+            return await cls._refetch(data)
+        return cls.query._validate_rows(data)
 
     @classmethod
     async def get_or_create(
@@ -575,7 +580,7 @@ class SupabaseModel(BaseModel):
         if cls._refetch_writes():
             fresh = await cls.get(getattr(self, cls.__pk__))
         else:
-            fresh = cls.model_validate(resp.data[0])
+            fresh = cls.model_validate(resp.data[0], context=LOADED)
         self.__dict__.update(fresh.__dict__)
         object.__setattr__(self, "__pydantic_fields_set__", set())
         return self
