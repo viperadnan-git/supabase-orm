@@ -20,10 +20,10 @@ jobs:
     env:
       SITE_URL: https://viperadnan-git.github.io/supabase-orm/
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --group docs
       - run: uv run mkdocs build --strict
       - run: uv run mkdocs gh-deploy --force --clean
