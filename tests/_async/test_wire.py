@@ -320,28 +320,16 @@ async def test_limit_offset_range_pass_through(fake_client):
 # ─── order/limit/offset/range on update/delete builders ────────────────
 
 
-async def test_replay_order_limit_offset_range_on_update_builder():
+async def test_replay_order_on_update_builder():
     from postgrest import AsyncPostgrestClient
 
-    from supabase_orm._async._query import (
-        Order,
-        _replay_limit,
-        _replay_offset,
-        _replay_order,
-        _replay_range,
-    )
+    from supabase_orm._async._query import Order, _replay_order
 
     pg = AsyncPostgrestClient("http://127.0.0.1:1")
     b = pg.table("t").update({"x": 1})
-    assert not hasattr(b, "order")
     _replay_order(b, Order("name", desc=True, nulls="first"))
-    _replay_limit(b, 10)
-    _replay_offset(b, 3)
+    b.limit(10).offset(3)
     assert str(b.request.params) == "order=name.desc.nullsfirst&limit=10&offset=3"
-
-    b2 = pg.table("t").delete()
-    _replay_range(b2, 5, 9)
-    assert str(b2.request.params) == "offset=5&limit=5"
 
     b3 = pg.table("t").update({"x": 1})
     _replay_order(b3, Order("a", desc=False))
@@ -633,3 +621,29 @@ async def test_compound_query_wire_shape(fake_client):
         ("limit", (50,), {}),
         ("offset", (100,), {}),
     ]
+
+
+async def test_retry_toggle_reaches_postgrest_builder():
+    from postgrest import AsyncPostgrestClient
+
+    from supabase_orm._async._client import use_client
+
+    pg = AsyncPostgrestClient("http://127.0.0.1:1")
+
+    class _Shim:
+        def table(self, name):
+            return pg.table(name)
+
+    async with use_client(_Shim()):
+        assert Row.query.raw().request.retry_enabled is True
+        assert Row.query.retry(False).raw().request.retry_enabled is False
+
+
+async def test_bulk_update_selects_model_projection(fake_client):
+    await Row.query.eq("n", 1).update(name="x")
+    assert _only(fake_client.builders[0], "select")[1] == (Row.__select__,)
+
+
+async def test_bulk_delete_minimal_does_not_select(fake_client):
+    await Row.query.eq("n", 1).delete(returning="minimal")
+    assert all(c[0] != "select" for c in fake_client.builders[0].calls)

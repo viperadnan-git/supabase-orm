@@ -35,7 +35,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import AsyncIterator
 
-from supabase import AsyncClient, acreate_client
+from supabase import AsyncClient, AsyncClientOptions, acreate_client
 
 from .._exceptions import SupabaseORMUsageError
 
@@ -126,13 +126,21 @@ async def use_client(client: AsyncClient) -> AsyncIterator[AsyncClient]:
 
 
 @asynccontextmanager
-async def lifespan(url: str, key: str) -> AsyncIterator[AsyncClient]:
+async def lifespan(
+    url: str, key: str, options: AsyncClientOptions | None = None
+) -> AsyncIterator[AsyncClient]:
     """Context manager that owns one ``AsyncClient`` for its lifetime.
 
     Builds the client, hands ownership to the orm via :func:`init`,
     drains pools on exit via :func:`shutdown`.
+
+    Args:
+        url: Supabase project URL.
+        key: API key.
+        options: Passed to ``acreate_client``, e.g.
+            ``AsyncClientOptions(postgrest_client_retry=False)``.
     """
-    client = init(await acreate_client(url, key))
+    client = init(await acreate_client(url, key, options))
     try:
         yield client
     finally:

@@ -283,46 +283,11 @@ def _fmt_op(op: tuple) -> str:
     return str(op)
 
 
-# postgrest-py's filter builder (update/delete return) lacks order/limit/
-# offset/range; PostgREST honors the URL params directly on PATCH/DELETE.
 def _replay_order(target: Any, order: Order) -> None:
-    if hasattr(target, "order"):
-        kw: dict[str, Any] = {"desc": order.desc}
-        if order.nulls is not None:
-            kw["nullsfirst"] = order.nulls == "first"
-        target.order(order.column, **kw)
-        return
-    suffix = (
-        f".{'nullsfirst' if order.nulls == 'first' else 'nullslast'}"
-        if order.nulls is not None
-        else ""
-    )
-    direction = "desc" if order.desc else "asc"
-    existing = target.request.params.get("order")
-    value = f"{existing + ',' if existing else ''}{order.column}.{direction}{suffix}"
-    target.request.params = target.request.params.set("order", value)
-
-
-def _replay_limit(target: Any, size: int) -> None:
-    if hasattr(target, "limit"):
-        target.limit(size)
-        return
-    target.request.params = target.request.params.add("limit", size)
-
-
-def _replay_offset(target: Any, size: int) -> None:
-    if hasattr(target, "offset"):
-        target.offset(size)
-        return
-    target.request.params = target.request.params.add("offset", size)
-
-
-def _replay_range(target: Any, start: int, end: int) -> None:
-    if hasattr(target, "range"):
-        target.range(start, end)
-        return
-    target.request.params = target.request.params.add("offset", start)
-    target.request.params = target.request.params.add("limit", end - start + 1)
+    kw: dict[str, Any] = {"desc": order.desc}
+    if order.nulls is not None:
+        kw["nullsfirst"] = order.nulls == "first"
+    target.order(order.column, **kw)
 
 
 def _coerce_order(spec: "str | Column | Order") -> Order:
@@ -370,6 +335,7 @@ class QueryBuilder(_Filterable, Generic[T]):
         # fresh and replay this log — so chains built before a
         # ``use_client()`` block still see the current binding at execute time.
         self._ops: list[tuple] = []
+        self._retry: bool | None = None
 
     def __repr__(self) -> str:
         parts = [f"QueryBuilder[{self._model.__name__}]", f"select={self._select!r}"]
@@ -450,6 +416,14 @@ class QueryBuilder(_Filterable, Generic[T]):
 
     def range(self, start: int, end: int) -> Self:
         self._ops.append((_Op.RANGE, start, end))
+        return self
+
+    def retry(self, enabled: bool) -> Self:
+        """Toggle postgrest's retry of transient read failures (GET/HEAD, 503/520).
+
+        Overrides the client-wide ``postgrest_client_retry`` option for this query.
+        """
+        self._retry = enabled
         return self
 
     # ─── Projection / rebind ───────────────────────────────────────────────
@@ -560,7 +534,9 @@ class QueryBuilder(_Filterable, Generic[T]):
         if limit_cap is not None and not any(
             op[0] in (_Op.LIMIT, _Op.RANGE) for op in self._ops
         ):
-            _replay_limit(b, limit_cap)
+            b.limit(limit_cap)
+        if self._retry is not None:
+            b.retry(self._retry)
         return self._apply_relation_filters_on(b)
 
     # ─── Internal replay ───────────────────────────────────────────────────
@@ -581,14 +557,14 @@ class QueryBuilder(_Filterable, Generic[T]):
                 _replay_order(target, op[1])
             elif kind is _Op.LIMIT:
                 size = op[1] if limit_cap is None else min(op[1], limit_cap)
-                _replay_limit(target, size)
+                target.limit(size)
             elif kind is _Op.OFFSET:
-                _replay_offset(target, op[1])
+                target.offset(op[1])
             elif kind is _Op.RANGE:
                 start, end = op[1], op[2]
                 if limit_cap is not None:
                     end = min(end, start + limit_cap - 1)
-                _replay_range(target, start, end)
+                target.range(start, end)
             elif kind is _Op.MATCH:
                 target = target.match(op[1])
             elif kind is _Op.FILTER:
@@ -753,7 +729,10 @@ class QueryBuilder(_Filterable, Generic[T]):
                 "Refusing unfiltered .delete() — chain at least one filter or "
                 "pass allow_unfiltered=True to wipe the table."
             )
-        b = get_client().table(self._model.__table__).delete(returning=returning)
+        b = self._model._project(
+            get_client().table(self._model.__table__).delete(returning=returning),
+            returning,
+        )
         b = self._replay(b)
         b = self._apply_relation_filters_on(b)
         resp = await execute_logged(b)
@@ -806,10 +785,11 @@ class QueryBuilder(_Filterable, Generic[T]):
                 "update() requires at least one key=value to set."
             )
         payload = {k: serialize(v) for k, v in values.items()}
-        b = (
+        b = self._model._project(
             get_client()
             .table(self._model.__table__)
-            .update(payload, returning=returning)
+            .update(payload, returning=returning),
+            returning,
         )
         b = self._replay(b)
         b = self._apply_relation_filters_on(b)

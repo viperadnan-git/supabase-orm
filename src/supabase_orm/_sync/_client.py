@@ -38,7 +38,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Iterator
 
-from supabase import Client, create_client
+from supabase import Client, ClientOptions, create_client
 
 from .._exceptions import SupabaseORMUsageError
 
@@ -129,13 +129,21 @@ def use_client(client: Client) -> Iterator[Client]:
 
 
 @contextmanager
-def lifespan(url: str, key: str) -> Iterator[Client]:
+def lifespan(
+    url: str, key: str, options: ClientOptions | None = None
+) -> Iterator[Client]:
     """Context manager that owns one ``Client`` for its lifetime.
 
     Builds the client, hands ownership to the orm via :func:`init`,
     drains pools on exit via :func:`shutdown`.
+
+    Args:
+        url: Supabase project URL.
+        key: API key.
+        options: Passed to ``create_client``, e.g.
+            ``ClientOptions(postgrest_client_retry=False)``.
     """
-    client = init(create_client(url, key))
+    client = init(create_client(url, key, options))
     try:
         yield client
     finally:

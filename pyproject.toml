@@ -28,7 +28,7 @@ classifiers = [
 ]
 dependencies = [
     "pydantic>=2.13.4",
-    "supabase>=2.30.0",
+    "supabase>=2.34.1",
 ]
 
 [project.urls]
@@ -95,7 +95,7 @@ markers = [
 # fix from here are filtered through.
 filterwarnings = [
     "error",
-    # supabase-py 2.x emits these when constructing its sub-clients; they
+    # supabase-py (still in 2.34.1) emits these when constructing its sub-clients; they
     # come from inside the library, not from our call sites.
     "ignore:The 'timeout' parameter is deprecated.*:DeprecationWarning",
     "ignore:The 'verify' parameter is deprecated.*:DeprecationWarning",
