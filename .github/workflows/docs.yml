@@ -28,11 +28,17 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/configure-pages@v6
+        id: pages
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --group docs
+      # zensical.toml can't read env vars: point site_url at the Pages URL.
+      # base_url is http:// when HTTPS isn't enforced; the site serves https.
+      - run: |
+          url="${{ steps.pages.outputs.base_url }}"
+          sed -i "s|^site_url = .*|site_url = \"${url/#http:/https:}/\"|" zensical.toml
       - run: uv run zensical build --strict --clean
       - uses: actions/upload-pages-artifact@v5
         with:
