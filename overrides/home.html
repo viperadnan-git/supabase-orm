@@ -1,0 +1,131 @@
+{% extends "main.html" %}
+
+{% block tabs %}
+{{ super() }}
+<section class="orm-hero" aria-labelledby="orm-hero-title">
+  <div class="md-grid orm-hero__inner">
+    <h1 id="orm-hero-title" class="orm-hero__title">Your Pydantic model is the table.</h1>
+    <p class="orm-hero__lede">
+      supabase-orm turns Pydantic classes into typed Supabase queries and
+      validated rows. Async first, with a generated sync mirror.
+    </p>
+
+    <figure class="orm-specimen" aria-label="A Pet model whose fields line up with three rows of the pets table, filtered to cats">
+      <div class="orm-specimen__scroll">
+        <table class="orm-specimen__table">
+          <thead>
+            <tr>
+              <th scope="colgroup" colspan="4" class="orm-code"><span class="k">class</span> <span class="n">Pet</span>(<span class="t">SupabaseModel</span>, table=<span class="s">"pets"</span>):</th>
+</tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row" class="orm-code">    id: <span class="t">UUID</span></th>
+              <td class="orm-rec is-match">7f3c…</td>
+              <td class="orm-rec is-match">a91e…</td>
+              <td class="orm-rec is-miss">02bd…</td>
+            </tr>
+            <tr>
+              <th scope="row" class="orm-code">    name: <span class="t">str</span></th>
+              <td class="orm-rec is-match">Whiskers</td>
+              <td class="orm-rec is-match">Miso</td>
+              <td class="orm-rec is-miss">Rex</td>
+            </tr>
+            <tr class="is-filtered">
+              <th scope="row" class="orm-code">    species: <span class="t">str</span></th>
+              <td class="orm-rec is-match"><mark>cat</mark></td>
+              <td class="orm-rec is-match"><mark>cat</mark></td>
+              <td class="orm-rec is-miss">dog</td>
+            </tr>
+            <tr>
+              <th scope="row" class="orm-code">    adopted: <span class="t">bool</span></th>
+              <td class="orm-rec is-match">False</td>
+              <td class="orm-rec is-match">True</td>
+              <td class="orm-rec is-miss">False</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <figcaption class="orm-code orm-specimen__query"><span class="k">await</span> Pet.query.<span class="f">eq</span>(<span class="s">"species"</span>, <span class="s"><mark>"cat"</mark></span>).<span class="f">all</span>()<span class="c">  # list[Pet], 2 rows</span></figcaption>
+    </figure>
+
+    <div class="orm-hero__actions">
+      <div class="orm-install">
+        <code>pip install supabase-orm</code>
+        <button type="button" class="orm-install__copy" data-clipboard-text="pip install supabase-orm" title="Copy install command" aria-label="Copy install command">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 16V5a2 2 0 0 1 2-2h11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <a class="orm-button orm-button--primary" href="{{ 'api/model/' | url }}">Read the guide</a>
+      <a class="orm-button" href="{{ config.repo_url }}">Source on GitHub</a>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block site_nav %}{% endblock %}
+
+{% block content %}
+<section class="orm-section" aria-labelledby="orm-features">
+  <h2 id="orm-features">What it handles</h2>
+  <dl class="orm-features">
+    <div class="orm-feature">
+      <dt>Models are tables</dt>
+      <dd>One class is your schema, your validator and your query entry point. There is no separate DTO layer.</dd>
+    </div>
+
+    <div class="orm-feature">
+      <dt>Typed queries</dt>
+      <dd><code>Pet.query.eq(...)</code> autocompletes, and an unknown column raises before the request is sent.</dd>
+    </div>
+
+    <div class="orm-feature">
+      <dt>Composable predicates</dt>
+      <dd>Write <code>Pet.f.age &gt;= 5</code>, combine conditions with <code>|</code>, <code>&amp;</code> and <code>~</code>, then pass them to <code>.or_()</code> or <code>.not_()</code>.</dd>
+    </div>
+
+    <div class="orm-feature">
+      <dt>Embedded relations</dt>
+      <dd>Annotate a field with <code>Relation()</code> and the select string, inner joins and foreign-key hints are built for you.</dd>
+    </div>
+
+    <div class="orm-feature">
+      <dt>Streaming any table</dt>
+      <dd><code>Pet.query.iter()</code> pages by primary key, so every batch costs the same however large the table is.</dd>
+    </div>
+
+    <div class="orm-feature">
+      <dt>Row-level security per request</dt>
+      <dd><code>use_client()</code> scopes a user's authenticated client to one request, with no leaks between concurrent requests.</dd>
+    </div>
+
+    <div class="orm-feature">
+      <dt>Guarded bulk writes</dt>
+      <dd>An unfiltered <code>update()</code> or <code>delete()</code> refuses to run unless you opt in.</dd>
+    </div>
+  </dl>
+</section>
+
+<section class="orm-section" aria-labelledby="orm-sync">
+  <h2 id="orm-sync">Async or sync, same code</h2>
+  <p>The sync API is generated from the async source, so both stay identical. Change the import and drop <code>await</code>.</p>
+  <div class="orm-pair">
+    <figure>
+      <figcaption>Async, for FastAPI and other asyncio apps</figcaption>
+<pre class="orm-code"><span class="k">from</span> supabase_orm <span class="k">import</span> SupabaseModel
+
+cats = <ins><span class="k">await</span></ins> Pet.query.<span class="f">eq</span>(<span class="s">"species"</span>, <span class="s">"cat"</span>).<span class="f">all</span>()
+<ins><span class="k">async</span></ins> <span class="k">for</span> pet <span class="k">in</span> Pet.query.<span class="f">iter</span>():
+    process(pet)</pre>
+    </figure>
+    <figure>
+      <figcaption>Sync, for scripts and workers</figcaption>
+<pre class="orm-code"><span class="k">from</span> supabase_orm<ins>.sync</ins> <span class="k">import</span> SupabaseModel
+
+cats = Pet.query.<span class="f">eq</span>(<span class="s">"species"</span>, <span class="s">"cat"</span>).<span class="f">all</span>()
+<span class="k">for</span> pet <span class="k">in</span> Pet.query.<span class="f">iter</span>():
+    process(pet)</pre>
+    </figure>
+  </div>
+</section>
+{% endblock %}
