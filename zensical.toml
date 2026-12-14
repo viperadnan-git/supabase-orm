@@ -6,8 +6,11 @@ repo_url = "https://github.com/viperadnan-git/supabase-orm"
 repo_name = "viperadnan-git/supabase-orm"
 edit_uri = "edit/main/docs/"
 extra_css = ["stylesheets/site.css"]
+# Theme overrides live in docs/overrides; keep them out of the built site.
+exclude_docs = "/overrides/"
 nav = [
   { "Home" = "index.md" },
+  { "Quick start" = "quickstart.md" },
   { "API reference" = [
     { "Model" = "api/model.md" },
     { "QueryBuilder" = "api/query.md" },
@@ -22,7 +25,7 @@ nav = [
 ]
 
 [project.theme]
-custom_dir = "overrides"
+custom_dir = "docs/overrides"
 favicon = "assets/favicon.svg"
 icon.logo = "orm/logo"
 font.text = "Schibsted Grotesk"
@@ -30,9 +33,7 @@ font.code = "Martian Mono"
 features = [
   "navigation.tabs",
   "navigation.sections",
-  "navigation.expand",
   "navigation.top",
-  "navigation.indexes",
   "navigation.instant",
   "navigation.instant.progress",
   "navigation.tracking",
@@ -40,7 +41,6 @@ features = [
   "toc.integrate",
   "toc.follow",
   "content.code.copy",
-  "content.code.annotate",
   "content.action.edit",
   "content.action.view",
   "search.suggest",
