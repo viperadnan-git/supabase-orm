@@ -347,7 +347,7 @@ async def test_as_rebinds_to_same_table_model(fake_client):
 
 async def test_as_different_table_raises(fake_client):
     with pytest.raises(SupabaseORMUsageError, match="different table"):
-        User.query.as_(OtherTable)  # type: ignore[type-var]
+        User.query.as_(OtherTable)
 
 
 # ─── as_(plain BaseModel) — validation-only rebinding ────────────────────
@@ -408,7 +408,7 @@ async def test_as_supabase_model_same_table_still_narrows_wire(fake_client):
 async def test_as_rejects_non_basemodel():
     """Non-BaseModel targets fail loudly at call time."""
     with pytest.raises(SupabaseORMUsageError, match="Pydantic BaseModel"):
-        User.query.as_(dict)  # type: ignore[type-var]
+        User.query.as_(dict)  # ty: ignore[invalid-argument-type]
 
 
 async def test_as_plain_basemodel_iter_works(fake_client):

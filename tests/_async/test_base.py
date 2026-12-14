@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -466,7 +466,7 @@ async def test_upsert_ignore_duplicates_with_data_returns_row(fake_client):
 
 
 async def test_bulk_upsert_validates_each_row(fake_client):
-    rows = [
+    rows: list[dict[str, Any]] = [
         {"id": str(uuid4()), "name": "A", "species": "cat", "adopted": False},
         {"id": str(uuid4()), "name": "B", "species": "dog", "adopted": True},
     ]
@@ -704,7 +704,7 @@ async def test_instance_delete_silently_uses_minimal(fake_client):
 
 async def test_invalid_returning_raises():
     with pytest.raises(SupabaseORMUsageError, match="returning must be"):
-        await Pet.create(name="x", species="cat", adopted=False, returning="bogus")  # type: ignore[arg-type]
+        await Pet.create(name="x", species="cat", adopted=False, returning="bogus")  # ty: ignore[no-matching-overload]
 
 
 class PetWithOwnerLeft(SupabaseModel, table="pets_owner_left_base"):
@@ -738,6 +738,7 @@ async def test_create_with_left_relation_embeds_in_one_round_trip(fake_client):
         )
     )
     p = await PetWithOwnerLeft.create(id=pid, name="P", owner_id=uid)
+    assert p.owner is not None
     assert p.owner.email == "a@b.c"
     assert len(fake_client.builders) == 1
     calls = [c[:2] for c in fake_client.builders[0].calls]

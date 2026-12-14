@@ -18,25 +18,14 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, TypeAdapter
 
-from .._serializers import serialize
+from .._serializers import list_adapter, serialize
 from ._client import get_client
 from ._log import execute_logged
 
 T = TypeVar("T", bound=BaseModel)
 S = TypeVar("S")
 
-# Cache one ``TypeAdapter(list[Model])`` per model so batch validation runs
-# through Pydantic's Rust core instead of N separate Python-level calls.
-_LIST_ADAPTERS: dict[type[BaseModel], TypeAdapter] = {}
 _SCALAR_ADAPTERS: dict[Any, TypeAdapter] = {}
-
-
-def _list_adapter(model: type[T]) -> TypeAdapter:
-    adapter = _LIST_ADAPTERS.get(model)
-    if adapter is None:
-        adapter = TypeAdapter(list[model])
-        _LIST_ADAPTERS[model] = adapter
-    return adapter
 
 
 def _scalar_adapter(result_type: Any) -> TypeAdapter:
@@ -63,7 +52,7 @@ def rpc(name: str, model: type[T], **params: Any) -> list[T]:
     rows = resp.data or []
     if not isinstance(rows, list):
         rows = [rows]
-    return _list_adapter(model).validate_python(rows)
+    return list_adapter(model).validate_python(rows)
 
 
 def rpc_one(name: str, model: type[T], **params: Any) -> T:

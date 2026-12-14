@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Literal, Self, TypeVar, overload
 
+from postgrest import ReturnMethod
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from .._embed import Relation, build_select, collect_relations
@@ -30,7 +31,7 @@ from .._exceptions import SupabaseORMDoesNotExist, SupabaseORMUsageError
 from .._filters import compile_value
 from .._predicates import Column, _FieldsAccess
 from .._returning import ReturnMode, validate_returning
-from .._serializers import serialize
+from .._serializers import list_adapter, serialize
 from ._client import get_client
 from ._log import execute_logged
 from ._query import QueryBuilder
@@ -48,7 +49,7 @@ def _coerce_on_conflict(spec: "str | Column | list[str | Column] | None") -> str
 
 
 def _compile_relation_filter_specs(
-    relations: dict[str, tuple[type, bool, Relation]],
+    relations: dict[str, tuple[type[BaseModel], bool, Relation]],
 ) -> tuple[tuple[str, str, str], ...]:
     """Pre-bake ``Relation(filter=...)`` specs into postgrest filter triples."""
     specs: list[tuple[str, str, str]] = []
@@ -118,7 +119,7 @@ class SupabaseModel(BaseModel):
     __select_override__: ClassVar[str | None] = None
     # Populated by ``__pydantic_init_subclass__`` so hot paths don't reflect
     # over ``model_fields`` on every query.
-    __relations__: ClassVar[dict[str, tuple[type, bool, Relation]]] = {}
+    __relations__: ClassVar[dict[str, tuple[type[BaseModel], bool, Relation]]] = {}
     # Pre-compiled ``(col, op, wire)`` triples ready to feed straight into
     # postgrest's ``.filter(...)``. Built once per subclass.
     __relation_filter_specs__: ClassVar[tuple[tuple[str, str, str], ...]] = ()
@@ -170,7 +171,7 @@ class SupabaseModel(BaseModel):
         cls.__relation_filter_specs__ = _compile_relation_filter_specs(
             cls.__relations__
         )
-        cls.__list_adapter__ = TypeAdapter(list[cls])
+        cls.__list_adapter__ = list_adapter(cls)
         cls.__write_select__ = (
             None
             if cls.__relation_filter_specs__ or "!inner" in cls.__select__
@@ -242,12 +243,12 @@ class SupabaseModel(BaseModel):
         Returns:
             The inserted row, or ``None`` when ``returning="minimal"``.
         """
-        validate_returning(returning)
+        method = validate_returning(returning)
         payload = {k: serialize(v) for k, v in values.items()}
         client = get_client()
         ins = await execute_logged(
             cls._project(
-                client.table(cls.__table__).insert(payload, returning=returning),
+                client.table(cls.__table__).insert(payload, returning=method),
                 returning,
             )
         )
@@ -288,14 +289,14 @@ class SupabaseModel(BaseModel):
         Returns:
             Inserted rows; ``[]`` for empty input; ``None`` when ``returning="minimal"``.
         """
-        validate_returning(returning)
+        method = validate_returning(returning)
         if not rows:
             return None if returning == "minimal" else []
         payload = [{k: serialize(v) for k, v in r.items()} for r in rows]
         client = get_client()
         ins = await execute_logged(
             cls._project(
-                client.table(cls.__table__).insert(payload, returning=returning),
+                client.table(cls.__table__).insert(payload, returning=method),
                 returning,
             )
         )
@@ -368,11 +369,11 @@ class SupabaseModel(BaseModel):
         Returns:
             The row; ``None`` for ``ignore_duplicates=True`` or ``returning="minimal"``.
         """
-        validate_returning(returning)
+        method = validate_returning(returning)
         payload = {k: serialize(v) for k, v in values.items()}
         kw: dict[str, Any] = {
             "ignore_duplicates": ignore_duplicates,
-            "returning": returning,
+            "returning": method,
         }
         normalized = _coerce_on_conflict(on_conflict)
         if normalized is not None:
@@ -432,13 +433,13 @@ class SupabaseModel(BaseModel):
         Returns:
             Resulting rows; ``[]`` for empty input; ``None`` when ``returning="minimal"``.
         """
-        validate_returning(returning)
+        method = validate_returning(returning)
         if not rows:
             return None if returning == "minimal" else []
         payload = [{k: serialize(v) for k, v in r.items()} for r in rows]
         kw: dict[str, Any] = {
             "ignore_duplicates": ignore_duplicates,
-            "returning": returning,
+            "returning": method,
         }
         normalized = _coerce_on_conflict(on_conflict)
         if normalized is not None:
@@ -585,7 +586,7 @@ class SupabaseModel(BaseModel):
         client = get_client()
         await execute_logged(
             client.table(cls.__table__)
-            .delete(returning="minimal")
+            .delete(returning=ReturnMethod.minimal)
             .eq(cls.__pk__, serialize(getattr(self, cls.__pk__)))
         )
 

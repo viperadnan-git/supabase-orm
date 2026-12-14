@@ -53,8 +53,9 @@ async def test_left_join_includes_orphans(clean):
     )
     rows = await PetWithOwnerLeft.query.in_("id", [with_owner.id, orphan.id]).all()
     by_id = {r.id: r for r in rows}
-    assert by_id[with_owner.id].owner is not None
-    assert by_id[with_owner.id].owner.email == owner.email
+    embedded = by_id[with_owner.id].owner
+    assert embedded is not None
+    assert embedded.email == owner.email
     assert by_id[orphan.id].owner is None
 
 

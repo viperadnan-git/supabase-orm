@@ -55,7 +55,7 @@ def test_f_returns_same_column_object_each_access():
 
 def test_f_unknown_field_raises_attributeerror():
     with pytest.raises(AttributeError, match="no column 'nope'"):
-        _ = Row.f.nope  # type: ignore[attr-defined]
+        _ = Row.f.nope
 
 
 def test_f_dir_lists_columns_for_ide_autocomplete():
@@ -175,8 +175,8 @@ def test_or_with_non_predicate_returns_notimplemented():
     p = Row.f.age >= 5
     # ``__or__`` returning NotImplemented lets Python fall back to the
     # other operand's ``__ror__`` (or raise TypeError if none exists).
-    assert p.__or__("x") is NotImplemented  # type: ignore[arg-type]
-    assert p.__and__("x") is NotImplemented  # type: ignore[arg-type]
+    assert p.__or__("x") is NotImplemented  # ty: ignore[invalid-argument-type]
+    assert p.__and__("x") is NotImplemented
 
 
 # ─── Integration with QueryBuilder.or_ / not_ ────────────────────────────
@@ -238,9 +238,9 @@ def test_or_rejects_mixed_predicate_and_lambda(fake_client):
     from supabase_orm._sync import SupabaseORMUsageError
 
     with pytest.raises(SupabaseORMUsageError, match="can't mix"):
-        Row.query.or_(
+        Row.query.or_(  # ty: ignore[no-matching-overload]
             Row.f.name == "a",
-            lambda q: q.eq("name", "b"),  # type: ignore[arg-type]
+            lambda q: q.eq("name", "b"),
         )
 
 

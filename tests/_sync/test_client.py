@@ -5,7 +5,10 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
+from supabase import Client
 
 from supabase_orm._sync import (
     SupabaseORMUsageError,
@@ -27,14 +30,14 @@ def test_get_client_without_init_raises():
 def test_set_and_get_roundtrip():
     sentinel = object()
     try:
-        set_client(sentinel)  # type: ignore[arg-type]
+        set_client(cast(Client, sentinel))
         assert get_client() is sentinel
     finally:
         set_client(None)
 
 
 def test_set_none_clears():
-    set_client(object())  # type: ignore[arg-type]
+    set_client(cast(Client, object()))
     set_client(None)
     with pytest.raises(SupabaseORMUsageError):
         get_client()
@@ -65,7 +68,7 @@ class _FakeOwnedClient:
 def test_init_binds_and_returns_client():
     client = _FakeOwnedClient()
     try:
-        returned = init(client)  # type: ignore[arg-type]
+        returned = init(cast(Client, client))
         assert returned is client
         assert get_client() is client
     finally:
@@ -74,7 +77,7 @@ def test_init_binds_and_returns_client():
 
 def test_shutdown_closes_init_owned_client():
     client = _FakeOwnedClient()
-    init(client)  # type: ignore[arg-type]
+    init(cast(Client, client))
     shutdown()
     for sub in (client.postgrest, client.auth, client.storage, client.functions):
         assert sub.closed is True
@@ -86,7 +89,7 @@ def test_shutdown_does_not_close_set_client_owned():
     """set_client() doesn't transfer ownership — shutdown() unbinds but
     must NOT close the user's client."""
     client = _FakeOwnedClient()
-    set_client(client)  # type: ignore[arg-type]
+    set_client(cast(Client, client))
     try:
         shutdown()
         for sub in (client.postgrest, client.auth, client.storage, client.functions):
@@ -109,10 +112,10 @@ def test_shutdown_idempotent_and_safe_with_no_client():
 def test_use_client_scopes_to_block():
     outer = object()
     inner = object()
-    set_client(outer)  # type: ignore[arg-type]
+    set_client(cast(Client, outer))
     try:
         assert get_client() is outer
-        with use_client(inner):  # type: ignore[arg-type]
+        with use_client(cast(Client, inner)):
             assert get_client() is inner
         assert get_client() is outer
     finally:
@@ -121,10 +124,10 @@ def test_use_client_scopes_to_block():
 
 def test_use_client_restores_even_on_exception():
     outer = object()
-    set_client(outer)  # type: ignore[arg-type]
+    set_client(cast(Client, outer))
     try:
         with pytest.raises(RuntimeError):
-            with use_client(object()):  # type: ignore[arg-type]
+            with use_client(cast(Client, object())):
                 raise RuntimeError("boom")
         assert get_client() is outer
     finally:
@@ -161,12 +164,12 @@ def test_querybuilder_resolves_client_at_terminal_not_at_chain_start():
     client_b = FakeClient()
     client_b.queue(FakeResponse(data=[{"id": 1, "name": "B-pet"}]))
 
-    set_client(client_a)  # type: ignore[arg-type]
+    set_client(cast(Client, client_a))
     try:
         # Build chain under client A.
         qb = Pet.query.eq("name", "x")
         # Swap client mid-flight (the FastAPI middleware pattern).
-        with use_client(client_b):  # type: ignore[arg-type]
+        with use_client(cast(Client, client_b)):
             rows = qb.all()
         # Request hit B (we queued B's response and got it back); A was
         # never touched.
