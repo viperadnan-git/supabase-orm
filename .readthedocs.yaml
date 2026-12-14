@@ -9,6 +9,8 @@ build:
   jobs:
     build:
       html:
+        # zensical.toml can't read env vars: point site_url at this version.
+        - sed -i "s|^site_url = .*|site_url = \"$READTHEDOCS_CANONICAL_URL\"|" zensical.toml
         - zensical build --strict
     post_build:
       - mkdir -p $READTHEDOCS_OUTPUT/html/
