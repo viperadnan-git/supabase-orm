@@ -33,7 +33,7 @@ uv add supabase-orm
 pip install supabase-orm
 ```
 
-Requires Python 3.11+, `supabase-py 2.30+`, `pydantic 2.13+`.
+Requires Python 3.11+, `supabase-py 2.34.1+`, `pydantic 2.13+`.
 
 ---
 

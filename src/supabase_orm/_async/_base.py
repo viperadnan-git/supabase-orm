@@ -123,6 +123,9 @@ class SupabaseModel(BaseModel):
     # postgrest's ``.filter(...)``. Built once per subclass.
     __relation_filter_specs__: ClassVar[tuple[tuple[str, str, str], ...]] = ()
     __list_adapter__: ClassVar[TypeAdapter | None] = None
+    # ``select`` embedded in write responses; ``None`` → ``*`` + follow-up GET
+    # (``!inner`` / relation filters would change which rows a write touches).
+    __write_select__: ClassVar[str | None] = None
     # Custom QueryBuilder subclass (MRO-inherited). Override per-project
     # via a base class or per-model via ``query_class=`` kwarg.
     __query_class__: ClassVar[type["QueryBuilder"]] = QueryBuilder
@@ -168,6 +171,11 @@ class SupabaseModel(BaseModel):
             cls.__relations__
         )
         cls.__list_adapter__ = TypeAdapter(list[cls])
+        cls.__write_select__ = (
+            None
+            if cls.__relation_filter_specs__ or "!inner" in cls.__select__
+            else cls.__select__
+        )
         cls.f = _FieldsAccess(cls)
 
     # ─── Builder entry point ───────────────────────────────────────────────
@@ -201,6 +209,16 @@ class SupabaseModel(BaseModel):
 
     # ─── Writes ────────────────────────────────────────────────────────────
 
+    @classmethod
+    def _project(cls, builder: Any, returning: ReturnMode) -> Any:
+        if returning == "representation" and cls.__write_select__:
+            return builder.select(cls.__write_select__)
+        return builder
+
+    @classmethod
+    def _refetch_writes(cls) -> bool:
+        return bool(cls.__relations__) and cls.__write_select__ is None
+
     @overload
     @classmethod
     async def create(
@@ -228,13 +246,16 @@ class SupabaseModel(BaseModel):
         payload = {k: serialize(v) for k, v in values.items()}
         client = get_client()
         ins = await execute_logged(
-            client.table(cls.__table__).insert(payload, returning=returning)
+            cls._project(
+                client.table(cls.__table__).insert(payload, returning=returning),
+                returning,
+            )
         )
         if returning == "minimal":
             return None
         if not ins.data:
             raise ValueError(f"{cls.__name__}.create returned no rows")
-        if cls.__relations__:
+        if cls._refetch_writes():
             return await cls.get(ins.data[0][cls.__pk__])
         return cls.model_validate(ins.data[0])
 
@@ -273,14 +294,17 @@ class SupabaseModel(BaseModel):
         payload = [{k: serialize(v) for k, v in r.items()} for r in rows]
         client = get_client()
         ins = await execute_logged(
-            client.table(cls.__table__).insert(payload, returning=returning)
+            cls._project(
+                client.table(cls.__table__).insert(payload, returning=returning),
+                returning,
+            )
         )
         if returning == "minimal":
             return None
         data = ins.data or []
         if not data:
             return []
-        if cls.__relations__:
+        if cls._refetch_writes():
             ids = [r[cls.__pk__] for r in data]
             return await cls.query.in_(cls.__pk__, ids).all()
         adapter = cls.__list_adapter__
@@ -354,7 +378,9 @@ class SupabaseModel(BaseModel):
         if normalized is not None:
             kw["on_conflict"] = normalized
         resp = await execute_logged(
-            get_client().table(cls.__table__).upsert(payload, **kw)
+            cls._project(
+                get_client().table(cls.__table__).upsert(payload, **kw), returning
+            )
         )
         if returning == "minimal":
             return None
@@ -362,7 +388,7 @@ class SupabaseModel(BaseModel):
             if ignore_duplicates:
                 return None
             raise ValueError(f"{cls.__name__}.upsert returned no rows")
-        if cls.__relations__:
+        if cls._refetch_writes():
             return await cls.get(resp.data[0][cls.__pk__])
         return cls.model_validate(resp.data[0])
 
@@ -418,14 +444,16 @@ class SupabaseModel(BaseModel):
         if normalized is not None:
             kw["on_conflict"] = normalized
         resp = await execute_logged(
-            get_client().table(cls.__table__).upsert(payload, **kw)
+            cls._project(
+                get_client().table(cls.__table__).upsert(payload, **kw), returning
+            )
         )
         if returning == "minimal":
             return None
         data = resp.data or []
         if not data:
             return []
-        if cls.__relations__:
+        if cls._refetch_writes():
             ids = [r[cls.__pk__] for r in data]
             return await cls.query.in_(cls.__pk__, ids).all()
         adapter = cls.__list_adapter__
@@ -523,8 +551,8 @@ class SupabaseModel(BaseModel):
     async def save(self) -> Self:
         """Persist dirty fields and refresh local state in one round-trip.
 
-        For flat models the UPDATE returns the new row directly. For models
-        with relations we still need a follow-up GET to populate embeds.
+        Embeds come back in the UPDATE response, except for ``!inner`` or
+        filtered relations, which need a follow-up GET.
         """
         cls = type(self)
         dirty = self.__pydantic_fields_set__ - {cls.__pk__} - cls.__relations__.keys()
@@ -534,14 +562,16 @@ class SupabaseModel(BaseModel):
         client = get_client()
         pk_val = serialize(getattr(self, cls.__pk__))
         resp = await execute_logged(
-            client.table(cls.__table__).update(payload).eq(cls.__pk__, pk_val)
+            cls._project(
+                client.table(cls.__table__).update(payload), "representation"
+            ).eq(cls.__pk__, pk_val)
         )
         if not resp.data:
             raise SupabaseORMDoesNotExist(
                 f"{cls.__name__}({cls.__pk__}={getattr(self, cls.__pk__)!r}) "
                 "not found during save"
             )
-        if cls.__relations__:
+        if cls._refetch_writes():
             fresh = await cls.get(getattr(self, cls.__pk__))
         else:
             fresh = cls.model_validate(resp.data[0])

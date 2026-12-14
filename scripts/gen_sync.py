@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 ADDITIONAL_REPLACEMENTS = {
     "AsyncClient": "Client",
+    "AsyncClientOptions": "ClientOptions",
     "acreate_client": "create_client",
     "aclose": "close",
     "anext": "next",
@@ -35,6 +36,7 @@ _PROSE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\basync\s+def\b"), "def"),
     (re.compile(r"\bawait\s+(?=\S)"), ""),
     (re.compile(r"\bAsyncClient\b"), "Client"),
+    (re.compile(r"\bAsyncClientOptions\b"), "ClientOptions"),
     (re.compile(r"\bacreate_client\b"), "create_client"),
     (re.compile(r"\basynccontextmanager\b"), "contextmanager"),
     (re.compile(r"\bAsyncIterator\b"), "Iterator"),

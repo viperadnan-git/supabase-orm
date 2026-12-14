@@ -705,3 +705,47 @@ async def test_instance_delete_silently_uses_minimal(fake_client):
 async def test_invalid_returning_raises():
     with pytest.raises(SupabaseORMUsageError, match="returning must be"):
         await Pet.create(name="x", species="cat", adopted=False, returning="bogus")  # type: ignore[arg-type]
+
+
+class PetWithOwnerLeft(SupabaseModel, table="pets_owner_left_base"):
+    id: UUID
+    name: str
+    owner: Annotated[User | None, Relation()] = None
+
+
+def test_write_select_skips_inner_and_filtered_relations():
+    class Filtered(SupabaseModel, table="pets_filtered_base"):
+        id: UUID
+        owner: Annotated[User | None, Relation(filter={"email": "x"})] = None
+
+    assert Pet.__write_select__ == Pet.__select__
+    assert PetWithOwnerLeft.__write_select__ == PetWithOwnerLeft.__select__
+    assert PetWithOwner.__write_select__ is None
+    assert Filtered.__write_select__ is None
+
+
+async def test_create_with_left_relation_embeds_in_one_round_trip(fake_client):
+    pid, uid = uuid4(), uuid4()
+    fake_client.queue(
+        FakeResponse(
+            data=[
+                {
+                    "id": str(pid),
+                    "name": "P",
+                    "owner": {"id": str(uid), "email": "a@b.c"},
+                }
+            ]
+        )
+    )
+    p = await PetWithOwnerLeft.create(id=pid, name="P", owner_id=uid)
+    assert p.owner.email == "a@b.c"
+    assert len(fake_client.builders) == 1
+    calls = [c[:2] for c in fake_client.builders[0].calls]
+    assert ("select", (PetWithOwnerLeft.__select__,)) in calls
+
+
+async def test_create_minimal_does_not_select(fake_client):
+    await Pet.create(
+        returning="minimal", id=uuid4(), name="x", species="c", adopted=False
+    )
+    assert all(c[0] != "select" for c in fake_client.builders[0].calls)
