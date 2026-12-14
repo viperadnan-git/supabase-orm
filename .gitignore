@@ -115,5 +115,5 @@ cython_debug/
 Thumbs.db
 .scratchpad
 
-# mkdocs build output
+# docs build output
 site/

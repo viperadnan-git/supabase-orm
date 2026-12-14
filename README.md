@@ -152,7 +152,7 @@ Integration tests need a Supabase project with the test schema. See [`tests/inte
 
 ```bash
 uv sync --group docs
-uv run mkdocs serve   # http://localhost:8000
+uv run zensical serve   # http://localhost:8000
 ```
 
 ---
